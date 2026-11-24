@@ -157,3 +157,22 @@ export class TrendingNearbyQueryDto extends PaginationQueryDto {
   @IsString()
   cuisine?: string;
 }
+
+
+/** BhojFit overview: curated rails in a single round-trip. */
+export class FitQueryDto {
+  @ApiPropertyOptional({ enum: GoalTag, isArray: true, description: 'Defaults to every healthy goal tag' })
+  @IsOptional()
+  @Transform(toArray)
+  @IsArray()
+  @IsEnum(GoalTag, { each: true })
+  goalTags?: GoalTag[];
+
+  @ApiPropertyOptional({ example: 8, description: 'Items per rail (1-12)', default: 8 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(12)
+  limit?: number = 8;
+}

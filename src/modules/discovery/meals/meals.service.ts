@@ -3,7 +3,8 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { Paginated, paginate, toSkip } from '../../../common/dto/pagination.dto';
 import { boundingBox, formatDistance, haversineKm } from '../../../common/utils/kitchen';
-import { MealQueryDto, MealSortBy, TrendingNearbyQueryDto } from './dto/meals.dto';
+import { FitQueryDto, MealQueryDto, MealSortBy, TrendingNearbyQueryDto } from './dto/meals.dto';
+import { GoalTag } from '@prisma/client';
 import {
   MEAL_CARD_SELECT,
   MEAL_DETAIL_SELECT,
@@ -12,9 +13,24 @@ import {
   toMealDetail,
 } from './meals.selectors';
 
+const FIT_GOAL_TAGS: GoalTag[] = [
+  GoalTag.HIGH_PROTEIN,
+  GoalTag.LOW_CALORIE,
+  GoalTag.WEIGHT_LOSS,
+  GoalTag.MUSCLE_GAIN,
+  GoalTag.HEALTHY_LIFESTYLE,
+];
+const FIT_POOL_SIZE = 60;
+const FIT_LIGHT_KCAL = 450;
+const FIT_MIN_PROTEIN = 20;
+const FIT_CACHE_TTL_MS = 60_000;
+
 @Injectable()
 export class MealsService {
   constructor(private readonly prisma: PrismaService) {}
+
+  /** Short-lived, per-instance cache for the BhojFit rails (the redis service is currently a stub). */
+  private readonly fitCache = new Map<string, { at: number; rows: { pool: any[]; light: any[] } }>();
 
   // ──────────────────────────────────────────────────────────────────────────
   // LIST / SEARCH / FILTER — backs the Home feed, Search, and kitchen menus
@@ -62,6 +78,80 @@ export class MealsService {
       limit,
       total,
     );
+  }
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // BHOJFIT — curated healthy rails in one round-trip
+  // ──────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Two indexed queries run in parallel: a pool of the highest-protein healthy
+   * meals (feeds both "protein champions" and the kitchen ranking) and the
+   * leanest high-protein meals under the calorie ceiling. Rows are cached for a
+   * minute since they are identical for every customer; only `isFavorite` and
+   * the open/closed check are applied per request.
+   */
+  async findFitOverview(query: FitQueryDto, userId?: string) {
+    const limit = query.limit ?? 8;
+    const tags = query.goalTags?.length ? query.goalTags : FIT_GOAL_TAGS;
+    const cacheKey = [...tags].sort().join(',');
+
+    let entry = this.fitCache.get(cacheKey);
+    if (!entry || Date.now() - entry.at > FIT_CACHE_TTL_MS) {
+      const base: Prisma.MealWhereInput = {
+        isAvailable: true,
+        kitchen: { status: 'ACTIVE' },
+        goalTags: { hasSome: tags },
+        proteinG: { not: null },
+      };
+      const proteinFirst: Prisma.MealOrderByWithRelationInput[] = [
+        { proteinG: { sort: 'desc', nulls: 'last' } },
+        { rating: 'desc' },
+      ];
+      const [pool, light] = await Promise.all([
+        this.prisma.meal.findMany({ where: base, select: MEAL_CARD_SELECT, orderBy: proteinFirst, take: FIT_POOL_SIZE }),
+        this.prisma.meal.findMany({
+          where: { ...base, calories: { gt: 0, lte: FIT_LIGHT_KCAL } },
+          select: MEAL_CARD_SELECT,
+          orderBy: proteinFirst,
+          take: limit * 2,
+        }),
+      ]);
+      entry = { at: Date.now(), rows: { pool, light } };
+      this.fitCache.set(cacheKey, entry);
+      if (this.fitCache.size > 20) this.fitCache.delete(this.fitCache.keys().next().value as string);
+    }
+
+    const favouriteIds = await this.getFavouriteIds(userId);
+    const pool = entry.rows.pool.map((r) => toMealCard(r, favouriteIds)).filter((m) => m.isOrderable);
+    const light = entry.rows.light.map((r) => toMealCard(r, favouriteIds)).filter((m) => m.isOrderable);
+
+    const byKitchen = new Map<string, { kitchen: any; protein: number; count: number }>();
+    for (const m of pool) {
+      const e = byKitchen.get(m.kitchen.id) ?? { kitchen: m.kitchen, protein: 0, count: 0 };
+      e.protein += m.nutrition.proteinG ?? 0;
+      e.count += 1;
+      byKitchen.set(m.kitchen.id, e);
+    }
+    const kitchens = [...byKitchen.values()]
+      .map(({ kitchen, protein, count }) => ({
+        id: kitchen.id,
+        name: kitchen.name,
+        slug: kitchen.slug,
+        locality: kitchen.locality,
+        isVerified: kitchen.isVerified,
+        rating: kitchen.rating,
+        mealCount: count,
+        avgProteinG: Math.round(protein / count),
+      }))
+      .sort((a, b) => b.avgProteinG - a.avgProteinG || b.mealCount - a.mealCount)
+      .slice(0, limit);
+
+    return {
+      proteinChampions: pool.filter((m) => (m.nutrition.proteinG ?? 0) >= FIT_MIN_PROTEIN).slice(0, limit),
+      lightAndLean: light.slice(0, limit),
+      kitchens,
+    };
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -281,7 +371,8 @@ export class MealsService {
       case MealSortBy.CALORIES_LOW:
         return [{ calories: 'asc' }];
       case MealSortBy.PROTEIN_HIGH:
-        return [{ proteinG: 'desc' }];
+        // Postgres sorts NULL first on DESC, which would put meals with no data on top.
+        return [{ proteinG: { sort: 'desc', nulls: 'last' } }];
       case MealSortBy.PREP_TIME_LOW:
         return [{ prepTimeMins: 'asc' }];
       case MealSortBy.NEWEST:

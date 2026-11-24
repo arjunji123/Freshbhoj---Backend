@@ -2,7 +2,7 @@ import { Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/comm
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { User } from '@prisma/client';
 import { MealsService } from './meals.service';
-import { MealQueryDto, TrendingNearbyQueryDto } from './dto/meals.dto';
+import { FitQueryDto, MealQueryDto, TrendingNearbyQueryDto } from './dto/meals.dto';
 import { Public } from '../../../common/decorators/public.decorator';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { OptionalUser } from '../../../common/decorators/optional-user.decorator';
@@ -51,6 +51,17 @@ export class MealsController {
       message: 'Trending meals fetched',
       data: await this.mealsService.findTrendingNearby(query, user?.id),
     };
+  }
+
+  @Public()
+  @Get('fit')
+  @ApiOperation({
+    summary: 'BhojFit overview: protein champions, light & lean meals and top fit kitchens',
+    description:
+      'One call for everything the BhojFit tab shows above its filterable list. Ranked server-side by protein (nulls last), so the best meals are always at the top regardless of pagination. Personalises `isFavorite` when a bearer token is sent.',
+  })
+  async fit(@Query() query: FitQueryDto, @OptionalUser() user?: User) {
+    return { message: 'BhojFit overview fetched', data: await this.mealsService.findFitOverview(query, user?.id) };
   }
 
   @Get('favorites')
