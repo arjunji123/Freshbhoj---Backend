@@ -13,6 +13,7 @@ import {
   PaymentMethod,
   PaymentStatus,
   Prisma,
+  GoalTag,
 } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CartService } from '../cart/cart.service';
@@ -32,6 +33,7 @@ import {
   SUPPORT_WHATSAPP,
   TRACKING_STEPS,
 } from './orders.constants';
+import { buildFitStreak } from './fit-streak';
 import { CancelOrderDto, ConfirmPaymentDto, PlaceOrderDto } from './dto/orders.dto';
 
 const ORDER_INCLUDE = Prisma.validator<Prisma.OrderInclude>()({
@@ -349,6 +351,33 @@ export class OrdersService {
   }
 
   /** Drives the "Active order" strip on Home and the live tracking screen. */
+  /** Daily Bhoj Fit streak: days on which the customer placed an order containing a Fit meal. */
+  async fitStreak(userId: string) {
+    const orders = await this.prisma.order.findMany({
+      where: {
+        userId,
+        status: { notIn: [OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELLED] },
+        items: {
+          some: {
+            meal: {
+              goalTags: {
+                hasSome: [
+                  GoalTag.HIGH_PROTEIN,
+                  GoalTag.LOW_CALORIE,
+                  GoalTag.WEIGHT_LOSS,
+                  GoalTag.MUSCLE_GAIN,
+                  GoalTag.HEALTHY_LIFESTYLE,
+                ],
+              },
+            },
+          },
+        },
+      },
+      select: { placedAt: true, createdAt: true },
+    });
+    return buildFitStreak(orders.map((order) => order.placedAt ?? order.createdAt));
+  }
+
   async findActive(userId: string) {
     const rows = await this.prisma.order.findMany({
       where: { userId, status: { in: ACTIVE_STATUSES } },

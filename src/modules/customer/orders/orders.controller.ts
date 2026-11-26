@@ -68,6 +68,12 @@ export class OrdersController {
     return { message: 'Active orders fetched', data: await this.ordersService.findActive(user.id) };
   }
 
+  @Get('fit-streak')
+  @ApiOperation({ summary: 'Daily Bhoj Fit ordering streak (IST days)' })
+  async fitStreak(@CurrentUser() user: User) {
+    return { message: 'Streak fetched', data: await this.ordersService.fitStreak(user.id) };
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Full order detail' })
   @ApiEnvelope(OrderDetailDto)
