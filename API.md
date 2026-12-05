@@ -263,17 +263,19 @@ Errors: `404` unknown/removed meal, `400 CART_KITCHEN_CONFLICT` for items from t
 
 ## Bhoju assistant - `POST /bhoju/chat` (public, no auth)
 
-Customer-facing food buddy (website-parity tone: food + FreshBhoj only, never invents prices/offers/order status, 2-3 short sentences, Hinglish if the user writes Hinglish). A customer JWT is ignored; none is needed.
+Customer-facing food buddy (website-parity tone: food + FreshBhoj only, never invents prices/offers/order status, short structured replies (lead line, max 3 "- " bullets, optional closing; ~60 words), Hinglish if the user writes Hinglish). A customer JWT is ignored; none is needed.
 
-Body: `{ "message": string (1..500, trimmed), "history"?: [{ "role": "user"|"bhoju", "text": string }] (last 6 used), "city"?: string (<=60, restricts dish suggestions to that kitchen city) }`. Unknown fields are rejected (400).
+Body: `{ "message": string (1..500, trimmed), "history"?: [{ "role": "user"|"bhoju", "text": string }] (last 6 used), "city"?: string (<=60, restricts dish suggestions to that kitchen city), "channel"?: "web"|"app" (default "app") }`. Unknown fields are rejected (400).
 
 ```json
 { "success": true, "statusCode": 200, "message": "Bhoju replied",
-  "data": { "reply": "...", "source": "AI", "suggestions": ["High-protein dishes", "Light dinner ideas", "What is the delivery fee?"] } }
+  "data": { "reply": "...", "source": "AI", "suggestions": ["High protein", "Light dinner", "Delivery fee"],
+  "meals": [{ "id": "uuid", "name": "Paneer Bowl", "kitchenName": "Green Kitchen", "price": 180, "calories": 420, "protein": 28, "isVeg": true, "imageUrl": "https://..." }] } }
 ```
 
-- `source`: `AI` (Gemini) or `TEMPLATE` (deterministic reply, used when GEMINI_API_KEY is missing, quota/error, or the 15s timeout). It never returns 5xx for AI problems. `suggestions` is always 2-3 short chips.
+- `source`: `AI` (Gemini) or `TEMPLATE` (deterministic reply, used when GEMINI_API_KEY is missing, quota/error, or the 15s timeout). It never returns 5xx for AI problems. `reply` is plain text: first line = short lead, then up to 3 lines starting with `- ` (bullet; text before `:` is a label), optional closing line; no markdown. `suggestions` is always max 3 short chips (<=22 chars). `meals` is optional (omitted unless the question is about food and real dishes matched), max 3, `calories`/`protein` may be null, `imageUrl` omitted when the meal has none; open `MealDetail` with `id`.
 - Grounding: food queries (protein, dal, light/dinner, "under 500 kcal", veg/non-veg, dish names) look up real meals (`isAvailable`, kitchen `ACTIVE`, max 5) and Gemini may recommend only those; if none match, Bhoju says so. Facts (delivery fee, free-delivery threshold, tax, COD-only while `PAYMENTS_ENABLED` is false, support contact) come from server config.
+- `channel: "web"` (marketing site): never returns `meals` and never names dishes, kitchens or prices. For food questions the reply states real counts (matching available meals and distinct ACTIVE kitchens, same matching as the app) and ends with a download nudge; zero matches says kitchens are joining soon. No store URLs are configured, so it says "App launching soon, pre-register at freshbhoj.com/pre-register". Delivery/payments/Bhoj Fit questions behave as for the app.
 - Errors: `400` validation (empty/whitespace message, over 500 chars, bad history role); `429 { code: "RATE_LIMITED", retryAfterSeconds }` at 10 messages/min and 60/hour per IP.
 
 ## Payments gate

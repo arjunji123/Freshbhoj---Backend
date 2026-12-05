@@ -38,4 +38,9 @@ export class BhojuChatDto {
   @IsString()
   @MaxLength(60)
   city?: string;
+
+  @ApiPropertyOptional({ enum: ['web', 'app'], default: 'app', description: 'web = marketing-site chat: never returns dish cards or names dishes, only counts and an app-download nudge' })
+  @IsOptional()
+  @IsIn(['web', 'app'])
+  channel?: 'web' | 'app';
 }
