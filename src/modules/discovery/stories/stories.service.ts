@@ -42,6 +42,7 @@ export class StoriesService {
         durationSec: true,
         viewCount: true,
         likeCount: true,
+        hideLikeCount: true,
         shareCount: true,
         createdAt: true,
         expiresAt: true,
@@ -122,7 +123,8 @@ export class StoriesService {
         caption: story.caption,
         durationSec: story.durationSec,
         viewCount: story.viewCount,
-        likeCount: story.likeCount,
+        likeCount: story.hideLikeCount ? 0 : story.likeCount,
+        hideLikeCount: story.hideLikeCount,
         shareCount: story.shareCount,
         publishedAt: story.createdAt,
         expiresAt: story.expiresAt,
@@ -241,7 +243,7 @@ export class StoriesService {
         const updated = await tx.kitchenStory.update({
           where: { id: storyId },
           data: { likeCount: { [existing ? 'decrement' : 'increment']: 1 } },
-          select: { likeCount: true },
+          select: { likeCount: true, hideLikeCount: true },
         });
         if (existing) {
           await tx.kitchenStoryLike.delete({ where: { id: existing.id } });
@@ -249,7 +251,7 @@ export class StoriesService {
           await tx.kitchenStoryLike.create({ data: { storyId, userId } });
         }
 
-        return { storyId, isLiked: !existing, likeCount: updated.likeCount };
+        return { storyId, isLiked: !existing, likeCount: updated.hideLikeCount ? 0 : updated.likeCount };
       });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -257,9 +259,9 @@ export class StoriesService {
         // current state idempotently instead of failing the request.
         const current = await this.prisma.kitchenStory.findUnique({
           where: { id: storyId },
-          select: { likeCount: true },
+          select: { likeCount: true, hideLikeCount: true },
         });
-        return { storyId, isLiked: true, likeCount: current?.likeCount ?? 0 };
+        return { storyId, isLiked: true, likeCount: current?.hideLikeCount ? 0 : current?.likeCount ?? 0 };
       }
       throw error;
     }

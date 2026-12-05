@@ -15,6 +15,7 @@ const REEL_SELECT = Prisma.validator<Prisma.ReelSelect>()({
   durationSec: true,
   viewCount: true,
   likeCount: true,
+  hideLikeCount: true,
   shareCount: true,
   commentCount: true,
   publishedAt: true,
@@ -138,10 +139,10 @@ export class ReelsService {
         this.prisma.reel.update({
           where: { id: reelId },
           data: { likeCount: { decrement: 1 } },
-          select: { likeCount: true },
+          select: { likeCount: true, hideLikeCount: true },
         }),
       ]);
-      return { reelId, isLiked: false, likeCount: reel.likeCount };
+      return { reelId, isLiked: false, likeCount: reel.hideLikeCount ? 0 : reel.likeCount };
     }
 
     const [, reel] = await this.prisma.$transaction([
@@ -149,10 +150,10 @@ export class ReelsService {
       this.prisma.reel.update({
         where: { id: reelId },
         data: { likeCount: { increment: 1 } },
-        select: { likeCount: true },
+        select: { likeCount: true, hideLikeCount: true },
       }),
     ]);
-    return { reelId, isLiked: true, likeCount: reel.likeCount };
+    return { reelId, isLiked: true, likeCount: reel.hideLikeCount ? 0 : reel.likeCount };
   }
 
   async toggleSave(userId: string, reelId: string) {
@@ -245,11 +246,13 @@ export class ReelsService {
       publishedAt: reel.publishedAt,
       stats: {
         views: reel.viewCount,
-        likes: reel.likeCount,
+        // A kitchen can keep the number private — never leak it, just send the flag.
+        likes: reel.hideLikeCount ? 0 : reel.likeCount,
         shares: reel.shareCount,
         comments: reel.commentCount,
         viewsLabel: this.compactCount(reel.viewCount),
-        likesLabel: this.compactCount(reel.likeCount),
+        likesLabel: reel.hideLikeCount ? '' : this.compactCount(reel.likeCount),
+        hideLikeCount: reel.hideLikeCount,
       },
       isLiked: engagement.liked.has(reel.id),
       isSaved: engagement.saved.has(reel.id),

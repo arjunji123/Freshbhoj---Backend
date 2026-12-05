@@ -946,6 +946,8 @@ model Reel {
   likeCount    Int @default(0)
   shareCount   Int @default(0)
   commentCount Int @default(0)
+  /// The kitchen chose to keep this reel's like count private — viewers never see the number.
+  hideLikeCount Boolean @default(false)
 
   publishedAt DateTime @default(now())
   createdAt   DateTime @default(now())
@@ -1895,6 +1897,8 @@ model KitchenStory {
   viewCount   Int      @default(0)
   likeCount   Int      @default(0)
   shareCount  Int      @default(0)
+  /// The kitchen chose to keep this story's like count private — viewers never see the number.
+  hideLikeCount Boolean @default(false)
   isActive    Boolean  @default(true)
   /// Stories disappear after this instant. Set to +24h on publish.
   expiresAt   DateTime

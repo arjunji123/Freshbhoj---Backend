@@ -69,6 +69,9 @@ export class StoryItemDto {
   @ApiProperty({ example: 24 })
   likeCount: number;
 
+  @ApiProperty({ description: 'The kitchen keeps the like count private: hide the number (`likeCount` is 0)' })
+  hideLikeCount: boolean;
+
   @ApiProperty({ example: 6 })
   shareCount: number;
 

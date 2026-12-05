@@ -60,6 +60,7 @@ export class KitchenReelsService {
         videoUrl: dto.videoUrl,
         thumbnailUrl: dto.thumbnailUrl,
         caption: dto.caption,
+        hideLikeCount: dto.hideLikeCount ?? false,
         hashtags: dto.hashtags ?? [],
         durationSec: dto.durationSec ?? 0,
         status: ReelStatus.PUBLISHED,
@@ -80,6 +81,7 @@ export class KitchenReelsService {
       data: {
         ...(dto.caption !== undefined ? { caption: dto.caption } : {}),
         ...(dto.hashtags !== undefined ? { hashtags: dto.hashtags } : {}),
+        ...(dto.hideLikeCount !== undefined ? { hideLikeCount: dto.hideLikeCount } : {}),
       },
       include: { meal: { select: { name: true } } },
     });
@@ -164,6 +166,7 @@ export class KitchenReelsService {
       isSponsored: boolean;
       viewCount: number;
       likeCount: number;
+      hideLikeCount: boolean;
       shareCount: number;
       commentCount: number;
       publishedAt: Date;
@@ -184,6 +187,7 @@ export class KitchenReelsService {
       isSponsored: reel.isSponsored,
       viewCount: reel.viewCount,
       likeCount: reel.likeCount,
+      hideLikeCount: reel.hideLikeCount,
       shareCount: reel.shareCount,
       commentCount: reel.commentCount,
       orderCount,

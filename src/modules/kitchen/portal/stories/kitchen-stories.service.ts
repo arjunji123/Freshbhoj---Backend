@@ -55,6 +55,7 @@ export class KitchenStoriesService {
         mediaUrl: dto.mediaUrl,
         thumbnailUrl: dto.thumbnailUrl,
         caption: dto.caption,
+        hideLikeCount: dto.hideLikeCount ?? false,
         mealId: dto.mealId,
         durationSec: dto.durationSec ?? 15,
         city: kitchen.city,
@@ -82,7 +83,10 @@ export class KitchenStoriesService {
 
     const story = await this.prisma.kitchenStory.update({
       where: { id: storyId },
-      data: { caption: dto.caption },
+      data: {
+        ...(dto.caption !== undefined ? { caption: dto.caption } : {}),
+        ...(dto.hideLikeCount !== undefined ? { hideLikeCount: dto.hideLikeCount } : {}),
+      },
       include: { meal: { select: { name: true } } },
     });
 
@@ -121,6 +125,7 @@ export class KitchenStoriesService {
       durationSec: number;
       viewCount: number;
       likeCount: number;
+      hideLikeCount: boolean;
       shareCount: number;
       isActive: boolean;
       createdAt: Date;
@@ -138,6 +143,7 @@ export class KitchenStoriesService {
       durationSec: story.durationSec,
       viewCount: story.viewCount,
       likeCount: story.likeCount,
+      hideLikeCount: story.hideLikeCount,
       shareCount: story.shareCount,
       orderCount,
       mealName: story.meal?.name ?? null,

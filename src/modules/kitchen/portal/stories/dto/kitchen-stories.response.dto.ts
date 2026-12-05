@@ -26,6 +26,9 @@ export class KitchenStoryDto {
   @ApiProperty({ example: 24 })
   likeCount: number;
 
+  @ApiProperty({ description: 'When true, viewers never see the like count (you still do)' })
+  hideLikeCount: boolean;
+
   @ApiProperty({ example: 6 })
   shareCount: number;
 

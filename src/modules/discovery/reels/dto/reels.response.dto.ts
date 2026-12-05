@@ -19,6 +19,9 @@ export class ReelStatsDto {
 
   @ApiProperty({ example: '2.2K' })
   likesLabel: string;
+
+  @ApiProperty({ description: 'The kitchen keeps the like count private: hide the number, `likes` is 0 and `likesLabel` empty' })
+  hideLikeCount: boolean;
 }
 
 export class ReelKitchenDto {

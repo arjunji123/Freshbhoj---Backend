@@ -1,4 +1,4 @@
-import { ArrayMaxSize, IsArray, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -35,6 +35,11 @@ export class PublishReelDto {
   @IsUUID()
   mealId?: string;
 
+  @ApiPropertyOptional({ description: 'Keep the like count private — viewers will not see the number' })
+  @IsOptional()
+  @IsBoolean()
+  hideLikeCount?: boolean;
+
   @ApiPropertyOptional({ example: 20, minimum: 3, maximum: 120, default: 0 })
   @IsOptional()
   @Type(() => Number)
@@ -57,4 +62,9 @@ export class UpdateReelDto {
   @ArrayMaxSize(10)
   @IsString({ each: true })
   hashtags?: string[];
+
+  @ApiPropertyOptional({ description: 'Keep the like count private — viewers will not see the number' })
+  @IsOptional()
+  @IsBoolean()
+  hideLikeCount?: boolean;
 }
