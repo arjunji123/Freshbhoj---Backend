@@ -135,6 +135,10 @@ export class RateLimitService {
 
   /** Per-phone (5/h) and per-IP (20/h) cap on OTP SMS sends. Throws 429. */
   async assertOtpSendAllowed(scope: string, phone: string, ip: string): Promise<void> {
+    // Dev/test mode: no real SMS is sent (fixed OTP 123456), so there is nothing to protect
+    // and repeated test logins must not be throttled. Same guard as app.config `otp.devMode`:
+    // never honoured when NODE_ENV=production.
+    if (process.env.OTP_DEV_MODE === 'true' && process.env.NODE_ENV !== 'production') return;
     await this.consumeOrThrow(
       `otpsend:${scope}:${phone}`,
       this.SEND_PER_PHONE,
