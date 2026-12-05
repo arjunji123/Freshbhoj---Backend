@@ -189,25 +189,36 @@ export class OnboardingService {
       description: dto.description,
       logoUrl: dto.logoUrl,
       coverImage: dto.coverImage,
-      contactPhone: dto.contactPhone ?? account.phone,
+      // Only default to the login phone on first save — a re-save must not clobber a chosen number.
+      ...(dto.contactPhone !== undefined
+        ? { contactPhone: dto.contactPhone }
+        : !account.kitchen && { contactPhone: account.phone }),
       ...(dto.prepTimeMins !== undefined && { prepTimeMins: dto.prepTimeMins }),
       ...(dto.opensAt && { opensAt: dto.opensAt }),
       ...(dto.closesAt && { closesAt: dto.closesAt }),
     };
 
-    if (account.kitchen) {
-      await this.prisma.kitchen.update({ where: { id: account.kitchen.id }, data });
-    } else {
-      await this.prisma.kitchen.create({
-        data: {
-          ...data,
-          slug: await this.buildUniqueSlug(dto.name),
-          accountId,
-          // A kitchen is invisible to customers until the team approves it.
-          status: KitchenStatus.PENDING,
-          isVerified: false,
-        },
-      });
+    try {
+      if (account.kitchen) {
+        await this.prisma.kitchen.update({ where: { id: account.kitchen.id }, data });
+      } else {
+        await this.prisma.kitchen.create({
+          data: {
+            ...data,
+            slug: await this.buildUniqueSlug(dto.name),
+            accountId,
+            // A kitchen is invisible to customers until the team approves it.
+            status: KitchenStatus.PENDING,
+            isVerified: false,
+          },
+        });
+      }
+    } catch (error) {
+      // Lost a race for the same @handle between the availability check and the write.
+      if ((error as { code?: string })?.code === 'P2002' && dto.username !== undefined) {
+        throw new ConflictException('That username is already taken');
+      }
+      throw error;
     }
 
     // Cuisines are stored per meal, so this is only a hint for the menu step.
@@ -244,8 +255,8 @@ export class OnboardingService {
     await this.prisma.kitchenDocument.upsert({
       where: { accountId_type: { accountId, type: dto.type } },
       // Re-uploading after a rejection resets the review state.
-      update: { number: dto.number, fileUrl: this.upload.normalizeStoredUrl(dto.fileUrl), status: 'PENDING', remarks: null },
-      create: { accountId, type: dto.type, number: dto.number, fileUrl: this.upload.normalizeStoredUrl(dto.fileUrl) },
+      update: { number: dto.number, fileUrl: this.upload.normalizeOwnedUrl(dto.fileUrl, accountId), status: 'PENDING', remarks: null },
+      create: { accountId, type: dto.type, number: dto.number, fileUrl: this.upload.normalizeOwnedUrl(dto.fileUrl, accountId) },
     });
 
     // Mirror the FSSAI number onto the kitchen — it is a public trust signal.

@@ -91,13 +91,14 @@ export class UpsertMealDto {
   @ApiProperty({ type: [String], description: 'Upload via POST /upload first, then send the URLs' })
   @IsArray()
   @ArrayMaxSize(6)
-  @IsString({ each: true })
+  @IsString({ each: true }) @MaxLength(300, { each: true })
   images: string[];
 
   @ApiProperty({ example: 249 })
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100000)
   price: number;
 
   @ApiPropertyOptional({ example: 299, description: 'Strike-through price' })
@@ -105,6 +106,7 @@ export class UpsertMealDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100000)
   mrp?: number;
 
   @ApiProperty({ enum: FoodType, example: FoodType.VEG })
@@ -184,14 +186,14 @@ export class UpsertMealDto {
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(30)
-  @IsString({ each: true })
+  @IsString({ each: true }) @MaxLength(300, { each: true })
   ingredients?: string[];
 
   @ApiPropertyOptional({ type: [String], example: ['Dairy', 'Gluten'] })
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(15)
-  @IsString({ each: true })
+  @IsString({ each: true }) @MaxLength(300, { each: true })
   allergens?: string[];
 
   @ApiPropertyOptional({ example: 25, default: 25 })
@@ -223,9 +225,9 @@ export class UpsertMealDto {
 export class UpdateMealDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(3) @MaxLength(80) name?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) description?: string;
-  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMaxSize(6) @IsString({ each: true }) images?: string[];
-  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) price?: number;
-  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) mrp?: number;
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMaxSize(6) @IsString({ each: true }) @MaxLength(300, { each: true }) images?: string[];
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100000) price?: number;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100000) mrp?: number;
   @ApiPropertyOptional({ enum: FoodType }) @IsOptional() @IsEnum(FoodType) foodType?: FoodType;
   @ApiPropertyOptional({ description: 'Only valid when foodType (existing or newly-set) is VEG or VEGAN' }) @IsOptional() @IsBoolean() isJainAvailable?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsString() categorySlug?: string;
@@ -238,8 +240,8 @@ export class UpdateMealDto {
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsNumber() @Min(0) fatG?: number;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsNumber() @Min(0) fiberG?: number;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80) servingSize?: string;
-  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMaxSize(30) @IsString({ each: true }) ingredients?: string[];
-  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMaxSize(15) @IsString({ each: true }) allergens?: string[];
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMaxSize(30) @IsString({ each: true }) @MaxLength(300, { each: true }) ingredients?: string[];
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMaxSize(15) @IsString({ each: true }) @MaxLength(300, { each: true }) allergens?: string[];
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(180) prepTimeMins?: number;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() isAvailable?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() isBestseller?: boolean;
@@ -289,6 +291,6 @@ export class AnalyzeMealDto {
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(30)
-  @IsString({ each: true })
+  @IsString({ each: true }) @MaxLength(300, { each: true })
   ingredients?: string[];
 }

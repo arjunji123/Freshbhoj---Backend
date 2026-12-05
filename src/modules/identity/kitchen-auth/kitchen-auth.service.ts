@@ -17,6 +17,7 @@ import {
   OtpPurpose,
 } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { randomInt } from 'crypto';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { SmsService } from '../customer-auth/sms.service';
 import { normalizePhone } from '../../../common/utils/phone';
@@ -115,7 +116,11 @@ export class KitchenAuthService {
     }
     await this.rateLimit.clearOtpFailures('kitchen', phone);
 
-    await this.prisma.otpLog.update({ where: { id: otpLog.id }, data: { isUsed: true } });
+    // Single-use, atomically: of two concurrent verifies with the same code, only one wins.
+    const claimed = await this.prisma.otpLog.updateMany({ where: { id: otpLog.id, isUsed: false }, data: { isUsed: true } });
+    if (claimed.count === 0) {
+      throw new BadRequestException('OTP expired or not found. Please request a new OTP.');
+    }
 
     let account = await this.prisma.kitchenAccount.findUnique({ where: { phone } });
     let isNewAccount = false;
@@ -199,7 +204,10 @@ export class KitchenAuthService {
     }
     await this.rateLimit.clearOtpFailures('kitchen-del', phone);
 
-    await this.prisma.otpLog.update({ where: { id: otpLog.id }, data: { isUsed: true } });
+    const claimed = await this.prisma.otpLog.updateMany({ where: { id: otpLog.id, isUsed: false }, data: { isUsed: true } });
+    if (claimed.count === 0) {
+      throw new BadRequestException('Code expired or not found. Please request a new one.');
+    }
 
     const account = await this.prisma.kitchenAccount.findUnique({
       where: { phone },
@@ -284,10 +292,14 @@ export class KitchenAuthService {
     if (!stored) throw new UnauthorizedException('Refresh token not found or revoked');
 
     // Rotate: the presented token is single-use.
-    await this.prisma.kitchenRefreshToken.update({
-      where: { id: stored.id },
+    if (stored.account.status === KitchenAccountStatus.SUSPENDED || stored.account.status === KitchenAccountStatus.DELETED) {
+      throw new UnauthorizedException('This partner account is no longer active');
+    }
+    const rotated = await this.prisma.kitchenRefreshToken.updateMany({
+      where: { id: stored.id, isRevoked: false },
       data: { isRevoked: true },
     });
+    if (rotated.count === 0) throw new UnauthorizedException('Refresh token not found or revoked');
 
     return this.generateTokenPair(stored.account);
   }
@@ -342,7 +354,7 @@ export class KitchenAuthService {
 
   private generateOtp(length: number): string {
     let otp = '';
-    for (let i = 0; i < length; i += 1) otp += Math.floor(Math.random() * 10);
+    for (let i = 0; i < length; i += 1) otp += randomInt(0, 10);
     return otp;
   }
 

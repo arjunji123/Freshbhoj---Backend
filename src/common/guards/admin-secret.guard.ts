@@ -1,5 +1,6 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { timingSafeEqual } from 'crypto';
 
 /**
  * V0 ops-tool auth: a single shared secret, since there's no admin user
@@ -19,7 +20,9 @@ export class AdminSecretGuard implements CanActivate {
 
     const request = context.switchToHttp().getRequest();
     const provided = request.headers['x-admin-secret'];
-    if (provided !== configured) {
+    const a = Buffer.from(typeof provided === 'string' ? provided : '');
+    const b = Buffer.from(configured);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
       throw new UnauthorizedException('Invalid admin secret');
     }
 

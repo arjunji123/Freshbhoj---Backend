@@ -120,9 +120,9 @@ export class KitchenSubscriptionsService {
     if (sub.status !== SubscriptionStatus.PENDING) {
       throw new BadRequestException(`Cannot approve a subscription that is ${sub.status}`);
     }
-    const updated = await this.prisma.subscription.update({
+    await this.claimStatus(id, SubscriptionStatus.PENDING, { status: SubscriptionStatus.ACTIVE, approvedAt: new Date() });
+    const updated = await this.prisma.subscription.findUniqueOrThrow({
       where: { id },
-      data: { status: SubscriptionStatus.ACTIVE, approvedAt: new Date() },
       include: { user: { select: { id: true, fullName: true, phone: true, profileImage: true } } },
     });
     await this.backfillDeliveries(updated);
@@ -139,32 +139,15 @@ export class KitchenSubscriptionsService {
 
     // A wallet-paid bespoke request reserves the first cycle's payment (and
     // any coins) at request time — a PENDING subscription was never approved,
-    // so a reject here must reverse that charge, not keep it.
-    if (sub.paymentMethod === PaymentMethod.WALLET) {
-      const firstBillingEvent = await this.prisma.subscriptionBillingEvent.findFirst({
-        where: { subscriptionId: sub.id },
-        orderBy: { cycleStart: 'asc' },
-      });
-      await this.prisma.$transaction(async (tx) => {
-        if (firstBillingEvent) {
-          await this.customerWalletService.credit(sub.userId, firstBillingEvent.amount, 'REFUND', {
-            description: `Subscription request declined — refunded`,
-            referenceId: sub.id,
-            tx,
-          });
-        }
-        if (sub.coinsRedeemed > 0) {
-          await tx.user.update({ where: { id: sub.userId }, data: { coinsBalance: { increment: sub.coinsRedeemed } } });
-          await tx.coinTransaction.create({
-            data: { userId: sub.userId, amount: sub.coinsRedeemed, reason: CoinTransactionReason.SUBSCRIPTION_REDEMPTION },
-          });
-        }
-      });
-    }
+    // so a reject here must reverse that charge, not keep it. The status claim
+    // sits in the same transaction so a double-reject can't refund twice.
+    await this.prisma.$transaction(async (tx) => {
+      await this.claimStatus(id, SubscriptionStatus.PENDING, { status: SubscriptionStatus.REJECTED, rejectionReason: reason }, tx);
+      await this.refundUnapprovedWalletSubscription(tx, sub, 'Subscription request declined — refunded');
+    });
 
-    const updated = await this.prisma.subscription.update({
+    const updated = await this.prisma.subscription.findUniqueOrThrow({
       where: { id },
-      data: { status: SubscriptionStatus.REJECTED, rejectionReason: reason },
       include: { user: { select: { id: true, fullName: true, phone: true, profileImage: true } } },
     });
     return this.toDetailDto(updated);
@@ -176,9 +159,9 @@ export class KitchenSubscriptionsService {
     if (sub.status !== SubscriptionStatus.ACTIVE) {
       throw new BadRequestException(`Cannot pause a subscription that is ${sub.status}`);
     }
-    const updated = await this.prisma.subscription.update({
+    await this.claimStatus(id, SubscriptionStatus.ACTIVE, { status: SubscriptionStatus.PAUSED, pausedAt: new Date() });
+    const updated = await this.prisma.subscription.findUniqueOrThrow({
       where: { id },
-      data: { status: SubscriptionStatus.PAUSED, pausedAt: new Date() },
       include: { user: { select: { id: true, fullName: true, phone: true, profileImage: true } } },
     });
     return this.toDetailDto(updated);
@@ -190,9 +173,9 @@ export class KitchenSubscriptionsService {
     if (sub.status !== SubscriptionStatus.PAUSED) {
       throw new BadRequestException(`Cannot resume a subscription that is ${sub.status}`);
     }
-    const updated = await this.prisma.subscription.update({
+    await this.claimStatus(id, SubscriptionStatus.PAUSED, { status: SubscriptionStatus.ACTIVE, pausedAt: null, pausedUntil: null });
+    const updated = await this.prisma.subscription.findUniqueOrThrow({
       where: { id },
-      data: { status: SubscriptionStatus.ACTIVE, pausedAt: null },
       include: { user: { select: { id: true, fullName: true, phone: true, profileImage: true } } },
     });
     await this.backfillDeliveries(updated);
@@ -280,7 +263,16 @@ export class KitchenSubscriptionsService {
 
     const paymentMethod = dto.paymentMethod ?? defaultPaymentMethod();
     assertPaymentMethodAllowed(paymentMethod);
-    const startDate = dto.startDate ? new Date(dto.startDate) : getIstCalendarDate();
+    const todayIst = getIstCalendarDate();
+    // Date-only (UTC midnight) is the stable shape for a @db.Date column.
+    const startDate = dto.startDate ? new Date(dto.startDate.slice(0, 10)) : todayIst;
+    if (Number.isNaN(startDate.getTime())) throw new BadRequestException('Invalid start date');
+    if (startDate.getTime() < todayIst.getTime()) {
+      throw new BadRequestException('The start date cannot be in the past');
+    }
+    if (startDate.getTime() > todayIst.getTime() + 90 * DAY_MS) {
+      throw new BadRequestException('The start date can be at most 90 days ahead');
+    }
 
     let address: { id: string; label: string; customLabel: string | null; receiverName: string | null; receiverPhone: string | null; line1: string; line2: string | null; landmark: string | null; locality: string | null; city: string; state: string; pincode: string; latitude: number | null; longitude: number | null } | null = null;
     if (dto.addressId) {
@@ -402,9 +394,20 @@ export class KitchenSubscriptionsService {
     if (sub.status === SubscriptionStatus.CANCELLED || sub.status === SubscriptionStatus.REJECTED) {
       return this.toDetailDto(sub);
     }
-    const updated = await this.prisma.subscription.update({
+    await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.subscription.updateMany({
+        where: { id, status: { in: [SubscriptionStatus.PENDING, SubscriptionStatus.ACTIVE, SubscriptionStatus.PAUSED] } },
+        data: { status: SubscriptionStatus.CANCELLED, cancelledAt: new Date() },
+      });
+      if (claimed.count === 0) throw new ConflictException('This subscription was already updated — please refresh');
+      // A request cancelled before the kitchen approved it was never served —
+      // give back the wallet charge/coins reserved at request time.
+      if (sub.status === SubscriptionStatus.PENDING) {
+        await this.refundUnapprovedWalletSubscription(tx, sub, 'Subscription request cancelled — refunded');
+      }
+    });
+    const updated = await this.prisma.subscription.findUniqueOrThrow({
       where: { id },
-      data: { status: SubscriptionStatus.CANCELLED, cancelledAt: new Date() },
       include: { kitchen: { select: { id: true, name: true, logoUrl: true, slug: true } } },
     });
     return this.toDetailDto(updated);
@@ -451,9 +454,9 @@ export class KitchenSubscriptionsService {
       throw new BadRequestException(`Cannot pause a subscription that is ${sub.status}`);
     }
     const pausedUntil = days ? new Date(getIstCalendarDate().getTime() + days * DAY_MS) : null;
-    const updated = await this.prisma.subscription.update({
+    await this.claimStatus(id, SubscriptionStatus.ACTIVE, { status: SubscriptionStatus.PAUSED, pausedAt: new Date(), pausedUntil });
+    const updated = await this.prisma.subscription.findUniqueOrThrow({
       where: { id },
-      data: { status: SubscriptionStatus.PAUSED, pausedAt: new Date(), pausedUntil },
       include: { kitchen: { select: { id: true, name: true, logoUrl: true, slug: true } } },
     });
     return this.toDetailDto(updated);
@@ -464,9 +467,9 @@ export class KitchenSubscriptionsService {
     if (sub.status !== SubscriptionStatus.PAUSED) {
       throw new BadRequestException(`Cannot resume a subscription that is ${sub.status}`);
     }
-    const updated = await this.prisma.subscription.update({
+    await this.claimStatus(id, SubscriptionStatus.PAUSED, { status: SubscriptionStatus.ACTIVE, pausedAt: null, pausedUntil: null });
+    const updated = await this.prisma.subscription.findUniqueOrThrow({
       where: { id },
-      data: { status: SubscriptionStatus.ACTIVE, pausedAt: null, pausedUntil: null },
       include: { kitchen: { select: { id: true, name: true, logoUrl: true, slug: true } } },
     });
     await this.backfillDeliveries(updated);
@@ -549,6 +552,41 @@ export class KitchenSubscriptionsService {
     }
     if (!rows.length) return;
     await this.prisma.subscriptionBillingEvent.createMany({ data: rows, skipDuplicates: true });
+  }
+
+  /** Atomic status transition — fails with 409 if another request already moved the subscription. */
+  private async claimStatus(
+    id: string,
+    from: SubscriptionStatus,
+    data: Prisma.SubscriptionUpdateManyMutationInput,
+    db: Prisma.TransactionClient | PrismaService = this.prisma,
+  ) {
+    const claimed = await db.subscription.updateMany({ where: { id, status: from }, data });
+    if (claimed.count === 0) {
+      throw new ConflictException('This subscription was already updated — please refresh');
+    }
+  }
+
+  /** Reverses the wallet charge + coins reserved by a wallet-paid request that was never approved. */
+  private async refundUnapprovedWalletSubscription(tx: Prisma.TransactionClient, sub: Subscription, description: string) {
+    if (sub.paymentMethod !== PaymentMethod.WALLET) return;
+    const firstBillingEvent = await tx.subscriptionBillingEvent.findFirst({
+      where: { subscriptionId: sub.id },
+      orderBy: { cycleStart: 'asc' },
+    });
+    if (firstBillingEvent) {
+      await this.customerWalletService.credit(sub.userId, firstBillingEvent.amount, 'REFUND', {
+        description,
+        referenceId: sub.id,
+        tx,
+      });
+    }
+    if (sub.coinsRedeemed > 0) {
+      await tx.user.update({ where: { id: sub.userId }, data: { coinsBalance: { increment: sub.coinsRedeemed } } });
+      await tx.coinTransaction.create({
+        data: { userId: sub.userId, amount: sub.coinsRedeemed, reason: CoinTransactionReason.SUBSCRIPTION_REDEMPTION },
+      });
+    }
   }
 
   private async requireTodayScheduledDelivery(subscriptionId: string, date: string) {

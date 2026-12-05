@@ -57,16 +57,19 @@ export class CreateAddressDto {
   @ApiPropertyOptional({ example: 'Malviya Nagar' })
   @IsOptional()
   @IsString()
+  @MaxLength(100)
   locality?: string;
 
   @ApiPropertyOptional({ example: 'Jaipur', default: 'Jaipur' })
   @IsOptional()
   @IsString()
+  @MaxLength(100)
   city?: string;
 
   @ApiPropertyOptional({ example: 'Rajasthan', default: 'Rajasthan' })
   @IsOptional()
   @IsString()
+  @MaxLength(100)
   state?: string;
 
   @ApiProperty({ example: '302017' })

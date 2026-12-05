@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { assertPaymentsEnabled } from '../../../common/utils/payments';
 import { CustomerWalletTransactionReason, CustomerWalletWithdrawal, CustomerWalletWithdrawalStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
-import { getIstCalendarDate } from '../../../common/utils/kitchen';
+import { getIstCalendarDate, istMidnightUtcOf } from '../../../common/utils/kitchen';
 import { paginate, toSkip } from '../../../common/dto/pagination.dto';
 
 type CreditDebitOpts = {
@@ -52,14 +52,19 @@ export class CustomerWalletService {
 
   async debit(userId: string, amountRs: number, reason: CustomerWalletTransactionReason, opts: CreditDebitOpts) {
     const db = opts.tx ?? this.prisma;
-    const wallet = await this.getOrCreateWallet(userId, db);
-    if (wallet.balanceRs < amountRs) {
+    await this.getOrCreateWallet(userId, db);
+    // Conditional decrement — a read-then-write balance check would let two
+    // concurrent debits both pass and overdraw the wallet.
+    const guarded = await db.customerWallet.updateMany({
+      where: { userId, balanceRs: { gte: amountRs } },
+      data: { balanceRs: { decrement: amountRs } },
+    });
+    if (guarded.count === 0) {
       throw new BadRequestException('Insufficient wallet balance — add money to your wallet and try again');
     }
     const updated = await db.customerWallet.update({
       where: { userId },
       data: {
-        balanceRs: { decrement: amountRs },
         transactions: {
           create: { type: 'DEBIT', reason, amountRs, description: opts.description, referenceId: opts.referenceId },
         },
@@ -161,11 +166,12 @@ export class CustomerWalletService {
     if (withdrawal.status !== 'REQUESTED') {
       throw new BadRequestException(`Cannot process a withdrawal that is ${withdrawal.status}`);
     }
-    const updated = await this.prisma.customerWalletWithdrawal.update({
-      where: { id },
+    const claimed = await this.prisma.customerWalletWithdrawal.updateMany({
+      where: { id, status: 'REQUESTED' },
       data: { status: 'PROCESSING', processedAt: new Date() },
     });
-    return this.toWithdrawalDto(updated);
+    if (claimed.count === 0) throw new BadRequestException('This withdrawal was already processed');
+    return this.toWithdrawalDto(await this.requireWithdrawal(id));
   }
 
   async adminComplete(id: string) {
@@ -173,20 +179,27 @@ export class CustomerWalletService {
     if (withdrawal.status !== 'PROCESSING') {
       throw new BadRequestException(`Cannot complete a withdrawal that is ${withdrawal.status}`);
     }
-    const updated = await this.prisma.customerWalletWithdrawal.update({
-      where: { id },
+    const claimed = await this.prisma.customerWalletWithdrawal.updateMany({
+      where: { id, status: 'PROCESSING' },
       data: { status: 'PAID', paidAt: new Date() },
     });
-    return this.toWithdrawalDto(updated);
+    if (claimed.count === 0) throw new BadRequestException('This withdrawal was already completed');
+    return this.toWithdrawalDto(await this.requireWithdrawal(id));
   }
 
   async adminFail(id: string, reason: string) {
     const withdrawal = await this.requireWithdrawal(id, { include: { wallet: true } });
+    if (withdrawal.status !== 'REQUESTED' && withdrawal.status !== 'PROCESSING') {
+      throw new BadRequestException(`Cannot fail a withdrawal that is ${withdrawal.status}`);
+    }
     const updated = await this.prisma.$transaction(async (tx) => {
-      const failed = await tx.customerWalletWithdrawal.update({
-        where: { id },
+      // Guarded so a PAID/already-FAILED withdrawal can never be refunded again.
+      const claimed = await tx.customerWalletWithdrawal.updateMany({
+        where: { id, status: { in: ['REQUESTED', 'PROCESSING'] } },
         data: { status: 'FAILED', failureReason: reason },
       });
+      if (claimed.count === 0) throw new BadRequestException('This withdrawal has already been settled');
+      const failed = await tx.customerWalletWithdrawal.findUniqueOrThrow({ where: { id } });
       await this.credit(withdrawal.wallet.userId, withdrawal.amountRs, 'REFUND', {
         description: `Withdrawal failed — refunded: ${reason}`,
         referenceId: withdrawal.id,
@@ -203,7 +216,8 @@ export class CustomerWalletService {
 
   private getIstStartOfMonth(): Date {
     const today = getIstCalendarDate();
-    return new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
+    // Compared against real timestamps (createdAt), so convert to genuine IST midnight.
+    return istMidnightUtcOf(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1)));
   }
 
   private async requireWithdrawal(id: string, opts?: { include?: Prisma.CustomerWalletWithdrawalInclude }) {

@@ -1,6 +1,7 @@
 import {
   ArrayMaxSize,
   IsArray,
+  IsEnum,
   IsInt,
   IsOptional,
   IsString,
@@ -42,6 +43,7 @@ export class CreateReviewDto {
   @IsArray()
   @ArrayMaxSize(5)
   @IsString({ each: true })
+  @MaxLength(500, { each: true })
   photos?: string[];
 
   @ApiPropertyOptional({ type: [String], example: ['Clean', 'Well-packed'], description: 'Quick chips' })
@@ -49,6 +51,7 @@ export class CreateReviewDto {
   @IsArray()
   @ArrayMaxSize(6)
   @IsString({ each: true })
+  @MaxLength(40, { each: true })
   tags?: string[];
 }
 
@@ -62,7 +65,7 @@ export enum ReviewSortBy {
 export class ReviewQueryDto extends PaginationQueryDto {
   @ApiPropertyOptional({ enum: ReviewSortBy, default: ReviewSortBy.RECENT })
   @IsOptional()
-  @IsString()
+  @IsEnum(ReviewSortBy)
   sortBy?: ReviewSortBy = ReviewSortBy.RECENT;
 
   @ApiPropertyOptional({ example: 5, description: 'Only reviews with this star rating' })

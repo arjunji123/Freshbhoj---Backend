@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { assertPaymentsEnabled } from '../../../../common/utils/payments';
-import { ReelCampaign, ReelCampaignStatus, ReelStatus, WalletTransactionReason } from '@prisma/client';
+import { OrderStatus, ReelCampaign, ReelCampaignStatus, ReelStatus, WalletTransactionReason } from '@prisma/client';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { getIstCalendarDate } from '../../../../common/utils/kitchen';
 import { WalletService } from '../wallet/wallet.service';
@@ -264,6 +264,8 @@ export class KitchenAdsService {
       this.prisma.order.aggregate({
         where: {
           sourceReelId: campaign.reelId,
+          // Orders that never went through (unpaid / cancelled) aren't ad-driven revenue.
+          status: { notIn: [OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELLED] },
           createdAt: { gte: campaign.createdAt, ...(campaign.endedAt ? { lt: campaign.endedAt } : {}) },
         },
         _count: { _all: true },

@@ -1,4 +1,4 @@
-import { Injectable, Logger, InternalServerErrorException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, InternalServerErrorException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as admin from 'firebase-admin';
 import { v4 as uuidv4 } from 'uuid';
@@ -82,6 +82,21 @@ export class UploadService {
     } catch {
       return url;
     }
+  }
+
+  /**
+   * `normalizeStoredUrl` plus an ownership check: a private document URL must
+   * live under the caller's own `kitchens/<accountId>/` prefix. Without this a
+   * partner could save another partner's document URL and then be handed a
+   * signed read link to it.
+   */
+  normalizeOwnedUrl(url: string, accountId: string): string {
+    const normalized = this.normalizeStoredUrl(url);
+    const key = this.extractKeyFromUrl(normalized);
+    if (key && PRIVATE_KEY_PATTERN.test(key) && !key.startsWith(`kitchens/${accountId}/`)) {
+      throw new BadRequestException('That file was not uploaded by your account');
+    }
+    return normalized;
   }
 
   /**

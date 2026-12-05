@@ -283,19 +283,21 @@ export class MealsService {
   // ──────────────────────────────────────────────────────────────────────────
 
   async toggleFavorite(userId: string, mealId: string) {
-    const meal = await this.prisma.meal.findUnique({ where: { id: mealId }, select: { id: true } });
+    const meal = await this.prisma.meal.findFirst({
+      where: { id: mealId, kitchen: { status: 'ACTIVE' } },
+      select: { id: true },
+    });
     if (!meal) throw new NotFoundException('Meal not found');
 
-    const existing = await this.prisma.favorite.findUnique({
-      where: { userId_mealId: { userId, mealId } },
-    });
+    const removed = await this.prisma.favorite.deleteMany({ where: { userId, mealId } });
+    if (removed.count > 0) return { mealId, isFavorite: false };
 
-    if (existing) {
-      await this.prisma.favorite.delete({ where: { id: existing.id } });
-      return { mealId, isFavorite: false };
+    try {
+      await this.prisma.favorite.create({ data: { userId, mealId } });
+    } catch (error) {
+      // A concurrent double-tap already created it — still "favourited".
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw error;
     }
-
-    await this.prisma.favorite.create({ data: { userId, mealId } });
     return { mealId, isFavorite: true };
   }
 
@@ -361,7 +363,12 @@ export class MealsService {
     return where;
   }
 
+  /** Appends a unique `id` tiebreak so skip/take pagination never repeats or drops rows when sort keys tie. */
   private buildOrderBy(sortBy?: MealSortBy): Prisma.MealOrderByWithRelationInput[] {
+    return [...this.sortKeys(sortBy), { id: 'asc' }];
+  }
+
+  private sortKeys(sortBy?: MealSortBy): Prisma.MealOrderByWithRelationInput[] {
     switch (sortBy) {
       case MealSortBy.RATING:
         return [{ rating: 'desc' }, { ratingCount: 'desc' }];

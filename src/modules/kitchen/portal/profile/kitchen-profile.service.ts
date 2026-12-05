@@ -26,18 +26,6 @@ export class KitchenProfileService {
         ).map((c) => c.id)
       : undefined;
 
-    // Cuisines live on Meal, not Kitchen. Backfills the kitchen's primary
-    // cuisine (the first selected slug) onto any dish that doesn't have one
-    // yet; dishes the partner has already tagged individually are left
-    // alone, and cuisines beyond the first are not applied per-dish since a
-    // dish has one cuisine.
-    if (cuisineIds && cuisineIds.length) {
-      await this.prisma.meal.updateMany({
-        where: { kitchenId: kitchen.id, cuisineId: null },
-        data: { cuisineId: cuisineIds[0] },
-      });
-    }
-
     if (dto.username !== undefined && dto.username !== kitchen.username) {
       const problem = usernameProblem(dto.username);
       if (problem) throw new BadRequestException(problem);
@@ -48,7 +36,9 @@ export class KitchenProfileService {
       if (taken) throw new ConflictException('That username is already taken');
     }
 
-    const updated = await this.prisma.kitchen.update({
+    let updated: Kitchen;
+    try {
+      updated = await this.prisma.kitchen.update({
       where: { id: kitchen.id },
       data: {
         ...(dto.username !== undefined && { username: dto.username }),
@@ -64,7 +54,26 @@ export class KitchenProfileService {
         ...(dto.specialities !== undefined && { specialities: dto.specialities }),
         ...(dto.capacity !== undefined && { capacity: dto.capacity }),
       },
-    });
+      });
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'P2002' && dto.username !== undefined) {
+        throw new ConflictException('That username is already taken');
+      }
+      throw error;
+    }
+
+    // Only after the kitchen update succeeded — a rejected request must not have side effects.
+    // Cuisines live on Meal, not Kitchen. Backfills the kitchen's primary
+    // cuisine (the first selected slug) onto any dish that doesn't have one
+    // yet; dishes the partner has already tagged individually are left
+    // alone, and cuisines beyond the first are not applied per-dish since a
+    // dish has one cuisine.
+    if (cuisineIds && cuisineIds.length) {
+      await this.prisma.meal.updateMany({
+        where: { kitchenId: kitchen.id, cuisineId: null },
+        data: { cuisineId: cuisineIds[0] },
+      });
+    }
 
     return this.toDto(updated);
   }

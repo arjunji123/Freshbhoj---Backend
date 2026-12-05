@@ -9,6 +9,7 @@ import {
   StorySeenDto,
   StoryShareDto,
 } from './dto/stories.response.dto';
+import { ClientIp } from '../../../common/decorators/client-ip.decorator';
 import { Public } from '../../../common/decorators/public.decorator';
 import { OptionalUser } from '../../../common/decorators/optional-user.decorator';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
@@ -65,8 +66,8 @@ export class StoriesController {
   })
   @ApiEnvelope(StorySeenDto)
   @ApiEnvelopeError(404, 'Story not found')
-  async seen(@Param('id', ParseUUIDPipe) id: string, @OptionalUser() user?: User) {
-    return { message: 'Story marked seen', data: await this.storiesService.markSeen(id, user?.id) };
+  async seen(@Param('id', ParseUUIDPipe) id: string, @ClientIp() ip: string, @OptionalUser() user?: User) {
+    return { message: 'Story marked seen', data: await this.storiesService.markSeen(id, user?.id, ip) };
   }
 
   @ApiBearerAuth('JWT-auth')
@@ -85,7 +86,7 @@ export class StoriesController {
   @ApiOperation({ summary: 'Register a share (fire-and-forget counter)' })
   @ApiEnvelope(StoryShareDto)
   @ApiEnvelopeError(404, 'Story not found')
-  async share(@Param('id', ParseUUIDPipe) id: string) {
-    return { message: 'Share recorded', data: await this.storiesService.registerShare(id) };
+  async share(@Param('id', ParseUUIDPipe) id: string, @ClientIp() ip: string) {
+    return { message: 'Share recorded', data: await this.storiesService.registerShare(id, ip) };
   }
 }

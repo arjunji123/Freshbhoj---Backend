@@ -97,33 +97,27 @@ export class ReferralService {
       throw new BadRequestException('You cannot use your own referral code');
     }
 
-    await this.prisma.$transaction([
-      this.prisma.user.update({
-        where: { id: userId },
-        data: {
-          referredById: referrer.id,
-          coinsBalance: { increment: REFEREE_BONUS_COINS },
-        },
-      }),
-      this.prisma.user.update({
+    await this.prisma.$transaction(async (tx) => {
+      // Claim the one-time redemption atomically — concurrent requests with
+      // different codes must not both succeed.
+      const claimed = await tx.user.updateMany({
+        where: { id: userId, referredById: null },
+        data: { referredById: referrer.id, coinsBalance: { increment: REFEREE_BONUS_COINS } },
+      });
+      if (claimed.count === 0) {
+        throw new BadRequestException('You have already used a referral code');
+      }
+      await tx.user.update({
         where: { id: referrer.id },
         data: { coinsBalance: { increment: REFERRER_BONUS_COINS } },
-      }),
-      this.prisma.coinTransaction.create({
-        data: {
-          userId,
-          amount: REFEREE_BONUS_COINS,
-          reason: CoinTransactionReason.REFERRAL_REFEREE_BONUS,
-        },
-      }),
-      this.prisma.coinTransaction.create({
-        data: {
-          userId: referrer.id,
-          amount: REFERRER_BONUS_COINS,
-          reason: CoinTransactionReason.REFERRAL_REFERRER_BONUS,
-        },
-      }),
-    ]);
+      });
+      await tx.coinTransaction.createMany({
+        data: [
+          { userId, amount: REFEREE_BONUS_COINS, reason: CoinTransactionReason.REFERRAL_REFEREE_BONUS },
+          { userId: referrer.id, amount: REFERRER_BONUS_COINS, reason: CoinTransactionReason.REFERRAL_REFERRER_BONUS },
+        ],
+      });
+    });
 
     const summary = await this.getSummary(userId);
     return { ...summary, coinsEarned: REFEREE_BONUS_COINS };

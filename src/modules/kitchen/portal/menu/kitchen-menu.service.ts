@@ -48,6 +48,9 @@ export class KitchenMenuService {
     const wantsPublished = dto.isAvailable ?? false;
     if (wantsPublished) this.assertPublishable(dto.calories, dto.proteinG);
     if (dto.isJainAvailable) this.assertJainEligible(dto.foodType);
+    if (dto.mrp !== undefined && dto.mrp < dto.price) {
+      throw new BadRequestException('MRP cannot be lower than the selling price');
+    }
 
     const [categoryId, cuisineId] = await Promise.all([
       this.resolveCategoryId(dto.categorySlug),
@@ -115,6 +118,17 @@ export class KitchenMenuService {
     const nextProtein = dto.proteinG ?? existing.proteinG ?? undefined;
     if (dto.isAvailable === true) this.assertPublishable(nextCalories, nextProtein);
     if (dto.isJainAvailable === true) this.assertJainEligible(dto.foodType ?? existing.foodType);
+    // Switching a Jain-flagged dish to egg/non-veg would leave it contradictory.
+    if (dto.foodType !== undefined && dto.isJainAvailable === undefined && existing.isJainAvailable) {
+      this.assertJainEligible(dto.foodType);
+    }
+    if (dto.mrp !== undefined || dto.price !== undefined) {
+      const nextPrice = dto.price ?? existing.price;
+      const nextMrp = dto.mrp ?? existing.mrp;
+      if (nextMrp !== null && nextMrp !== undefined && nextMrp < nextPrice) {
+        throw new BadRequestException('MRP cannot be lower than the selling price');
+      }
+    }
 
     const [categoryId, cuisineId] = await Promise.all([
       dto.categorySlug !== undefined ? this.resolveCategoryId(dto.categorySlug) : undefined,
@@ -249,7 +263,7 @@ export class KitchenMenuService {
 
     const meal = await this.prisma.meal.findUnique({
       where: { id: mealId },
-      select: { id: true, kitchenId: true, calories: true, proteinG: true, foodType: true },
+      select: { id: true, kitchenId: true, calories: true, proteinG: true, foodType: true, isJainAvailable: true, price: true, mrp: true },
     });
     if (!meal) throw new NotFoundException('Meal not found');
     if (meal.kitchenId !== kitchen.id) {
@@ -262,13 +276,15 @@ export class KitchenMenuService {
   private async resolveCategoryId(slug?: string): Promise<string | null> {
     if (!slug) return null;
     const category = await this.prisma.mealCategory.findUnique({ where: { slug }, select: { id: true } });
-    return category?.id ?? null;
+    if (!category) throw new BadRequestException(`Unknown category "${slug}"`);
+    return category.id;
   }
 
   private async resolveCuisineId(slug?: string): Promise<string | null> {
     if (!slug) return null;
     const cuisine = await this.prisma.cuisine.findUnique({ where: { slug }, select: { id: true } });
-    return cuisine?.id ?? null;
+    if (!cuisine) throw new BadRequestException(`Unknown cuisine "${slug}"`);
+    return cuisine.id;
   }
 
   private async buildUniqueSlug(kitchenId: string, name: string): Promise<string> {

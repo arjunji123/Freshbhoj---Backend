@@ -25,6 +25,15 @@ export class ReviewsService {
     });
     if (!kitchen) throw new NotFoundException('Kitchen not found');
 
+    // A dish rating must belong to the kitchen being reviewed — otherwise
+    // anyone could push another kitchen's dish rating around.
+    if (dto.mealId) {
+      const meal = await this.prisma.meal.findUnique({ where: { id: dto.mealId }, select: { kitchenId: true } });
+      if (!meal || meal.kitchenId !== kitchenId) {
+        throw new BadRequestException('This dish does not belong to this kitchen');
+      }
+    }
+
     // A review tied to a delivered order of your own earns the "Verified" badge.
     let isVerified = false;
     if (dto.orderId) {
@@ -48,9 +57,19 @@ export class ReviewsService {
       if (existing) throw new BadRequestException('You have already reviewed this order');
 
       isVerified = true;
+    } else {
+      // Without an order there's no natural uniqueness — allow one overall
+      // (or one per-dish) review per customer per kitchen to stop rating spam.
+      const prior = await this.prisma.review.findFirst({
+        where: { userId, kitchenId, orderId: null, mealId: dto.mealId ?? null },
+        select: { id: true },
+      });
+      if (prior) throw new BadRequestException('You have already reviewed this kitchen');
     }
 
-    const review = await this.prisma.review.create({
+    let review;
+    try {
+      review = await this.prisma.review.create({
       data: {
         userId,
         kitchenId,
@@ -63,7 +82,13 @@ export class ReviewsService {
         isVerified,
       },
       include: this.reviewerInclude(),
-    });
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new BadRequestException('You have already reviewed this order');
+      }
+      throw error;
+    }
 
     await this.recalculateRatings(kitchenId, dto.mealId);
 
@@ -208,23 +233,19 @@ export class ReviewsService {
     });
     if (!review) throw new NotFoundException('Review not found');
 
-    const existingVote = await this.prisma.reviewHelpfulVote.findUnique({
-      where: { reviewId_userId: { reviewId, userId } },
-      select: { id: true },
-    });
-
-    const [updated] = await this.prisma.$transaction([
-      this.prisma.review.update({
+    return this.prisma.$transaction(async (tx) => {
+      // deleteMany's count tells us atomically whether the vote existed, so
+      // concurrent taps can't skew likeCount.
+      const removed = await tx.reviewHelpfulVote.deleteMany({ where: { reviewId, userId } });
+      const had = removed.count > 0;
+      if (!had) await tx.reviewHelpfulVote.create({ data: { reviewId, userId } });
+      const updated = await tx.review.update({
         where: { id: reviewId },
-        data: { likeCount: { [existingVote ? 'decrement' : 'increment']: 1 } },
+        data: { likeCount: { [had ? 'decrement' : 'increment']: 1 } },
         select: { id: true, likeCount: true },
-      }),
-      existingVote
-        ? this.prisma.reviewHelpfulVote.delete({ where: { id: existingVote.id } })
-        : this.prisma.reviewHelpfulVote.create({ data: { reviewId, userId } }),
-    ]);
-
-    return { ...updated, isHelpful: !existingVote };
+      });
+      return { ...updated, isHelpful: !had };
+    });
   }
 
   // ──────────────────────────────────────────────────────────────────────────

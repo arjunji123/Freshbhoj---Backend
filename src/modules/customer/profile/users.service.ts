@@ -54,15 +54,24 @@ export class UsersService {
       }
     }
 
-    const user = await this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        fullName: dto.fullName,
-        ...(dto.email && { email: dto.email }),
-        ...(profileImageUrl && { profileImage: profileImageUrl }),
-        status: UserStatus.ACTIVE, // Mark as fully onboarded
-      },
-    });
+    let user: User;
+    try {
+      user = await this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          fullName: dto.fullName,
+          ...(dto.email && { email: dto.email }),
+          ...(profileImageUrl && { profileImage: profileImageUrl }),
+          status: UserStatus.ACTIVE, // Mark as fully onboarded
+        },
+      });
+    } catch (error) {
+      // Two accounts claiming the same email at once — the pre-check above can't catch that race.
+      if ((error as { code?: string })?.code === 'P2002') {
+        throw new ConflictException('This email is already registered with another account');
+      }
+      throw error;
+    }
 
     // Invalidate cache so fresh data is returned
     await this.redis.invalidateUser(userId);

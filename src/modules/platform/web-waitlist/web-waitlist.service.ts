@@ -11,7 +11,7 @@ export class WebWaitlistService {
   async registerUser(dto: CreateWebUserDto) {
     // Check if the mobile number is already registered for waitlist
     const existing = await this.prisma.webUserPreRegistration.findFirst({
-      where: { mobileNo: dto.mobileNo },
+      where: { mobileNo: { endsWith: dto.mobileNo.replace(/\D/g, '').slice(-10) } },
     });
 
     if (existing) {
@@ -44,7 +44,7 @@ export class WebWaitlistService {
   async registerKitchen(dto: CreateWebKitchenDto) {
     // Check if the mobile number is already registered for kitchen waitlist
     const existing = await this.prisma.webKitchenPreRegistration.findFirst({
-      where: { mobileNo: dto.mobileNo },
+      where: { mobileNo: { endsWith: dto.mobileNo.replace(/\D/g, '').slice(-10) } },
     });
 
     if (existing) {

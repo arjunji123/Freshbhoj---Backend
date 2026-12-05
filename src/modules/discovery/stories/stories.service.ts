@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { RateLimitService } from '../../../redis/rate-limit.service';
 import { getIstTodayDateOnly, isKitchenOpenNow } from '../../../common/utils/kitchen';
 
 /**
@@ -15,7 +16,10 @@ import { getIstTodayDateOnly, isKitchenOpenNow } from '../../../common/utils/kit
  */
 @Injectable()
 export class StoriesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly rateLimit: RateLimitService,
+  ) {}
 
   /**
    * Grouped by kitchen, because the rail shows one avatar per kitchen that then
@@ -33,6 +37,7 @@ export class StoriesService {
         kitchen: { status: 'ACTIVE' },
       },
       orderBy: [{ createdAt: 'asc' }],
+      take: 500,
       select: {
         id: true,
         mediaType: true,
@@ -167,14 +172,13 @@ export class StoriesService {
   }
 
   /** Marks a story seen for this viewer and bumps its view counter once. */
-  async markSeen(storyId: string, userId?: string) {
-    const story = await this.prisma.kitchenStory.findUnique({
-      where: { id: storyId },
-      select: { id: true },
-    });
-    if (!story) throw new NotFoundException('Story not found');
+  async markSeen(storyId: string, userId?: string, ip = 'unknown') {
+    await this.assertLive(storyId);
 
     if (!userId) {
+      // Anonymous views can't be de-duplicated per user, so cap them per client.
+      const hit = await this.rateLimit.hit(`story:seen:${ip}:${storyId}`, 3, 3600);
+      if (!hit.allowed) return { storyId, isSeen: false, recorded: false };
       await this.prisma.kitchenStory.update({
         where: { id: storyId },
         data: { viewCount: { increment: 1 } },
@@ -182,14 +186,11 @@ export class StoriesService {
       return { storyId, isSeen: false, recorded: true };
     }
 
-    const existing = await this.prisma.kitchenStoryView.findUnique({
-      where: { storyId_userId: { storyId, userId } },
-      select: { id: true },
-    });
-
     // Only the first view from a given customer counts, so the number means
-    // "people reached" rather than "times scrubbed".
-    if (!existing) {
+    // "people reached" rather than "times scrubbed". The unique constraint
+    // makes concurrent first-views safe: the loser is told "not recorded".
+    let recorded = true;
+    try {
       await this.prisma.$transaction([
         this.prisma.kitchenStoryView.create({ data: { storyId, userId } }),
         this.prisma.kitchenStory.update({
@@ -197,9 +198,15 @@ export class StoriesService {
           data: { viewCount: { increment: 1 } },
         }),
       ]);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        recorded = false;
+      } else {
+        throw error;
+      }
     }
 
-    return { storyId, isSeen: true, recorded: !existing };
+    return { storyId, isSeen: true, recorded };
   }
 
   private async getSeenStoryIds(userId: string | undefined, storyIds: string[]) {
@@ -230,28 +237,23 @@ export class StoriesService {
    * treated as "already liked" rather than left to surface as a 500.
    */
   async toggleLike(storyId: string, userId: string) {
-    const story = await this.prisma.kitchenStory.findUnique({ where: { id: storyId }, select: { id: true } });
-    if (!story) throw new NotFoundException('Story not found');
+    await this.assertLive(storyId);
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        const existing = await tx.kitchenStoryLike.findUnique({
-          where: { storyId_userId: { storyId, userId } },
-          select: { id: true },
-        });
+        // deleteMany's count says atomically whether the like existed, so
+        // two concurrent un-likes can't both decrement the counter.
+        const removed = await tx.kitchenStoryLike.deleteMany({ where: { storyId, userId } });
+        const existing = removed.count > 0;
+        if (!existing) await tx.kitchenStoryLike.create({ data: { storyId, userId } });
 
         const updated = await tx.kitchenStory.update({
           where: { id: storyId },
           data: { likeCount: { [existing ? 'decrement' : 'increment']: 1 } },
           select: { likeCount: true, hideLikeCount: true },
         });
-        if (existing) {
-          await tx.kitchenStoryLike.delete({ where: { id: existing.id } });
-        } else {
-          await tx.kitchenStoryLike.create({ data: { storyId, userId } });
-        }
 
-        return { storyId, isLiked: !existing, likeCount: updated.hideLikeCount ? 0 : updated.likeCount };
+        return { storyId, isLiked: !existing, likeCount: updated.hideLikeCount ? 0 : Math.max(updated.likeCount, 0) };
       });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -268,9 +270,13 @@ export class StoriesService {
   }
 
   /** Fire-and-forget counter — the app calls this right after the native share sheet opens. */
-  async registerShare(storyId: string) {
-    const story = await this.prisma.kitchenStory.findUnique({ where: { id: storyId }, select: { id: true } });
-    if (!story) throw new NotFoundException('Story not found');
+  async registerShare(storyId: string, ip = 'unknown') {
+    await this.assertLive(storyId);
+    const hit = await this.rateLimit.hit(`story:share:${ip}:${storyId}`, 5, 3600);
+    if (!hit.allowed) {
+      const current = await this.prisma.kitchenStory.findUniqueOrThrow({ where: { id: storyId }, select: { shareCount: true } });
+      return { storyId, shareCount: current.shareCount };
+    }
 
     const updated = await this.prisma.kitchenStory.update({
       where: { id: storyId },
@@ -278,6 +284,15 @@ export class StoriesService {
       select: { shareCount: true },
     });
     return { storyId, shareCount: updated.shareCount };
+  }
+
+  /** A story is only interactable while it is active, unexpired and its kitchen is live. */
+  private async assertLive(storyId: string) {
+    const story = await this.prisma.kitchenStory.findFirst({
+      where: { id: storyId, isActive: true, expiresAt: { gt: new Date() }, kitchen: { status: 'ACTIVE' } },
+      select: { id: true },
+    });
+    if (!story) throw new NotFoundException('Story not found');
   }
 
   /** Used by the partner portal when a kitchen publishes. */

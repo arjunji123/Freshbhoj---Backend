@@ -40,6 +40,10 @@ export class KitchenJwtStrategy extends PassportStrategy(Strategy, 'kitchen-jwt'
     const account = await this.kitchenAuthService.validateAccount(payload.sub);
     if (!account) throw new UnauthorizedException('Partner account not found');
 
+    if (account.status === KitchenAccountStatus.DELETED) {
+      throw new UnauthorizedException('Partner account not found');
+    }
+
     if (account.status === KitchenAccountStatus.SUSPENDED) {
       throw new UnauthorizedException('This partner account has been suspended');
     }

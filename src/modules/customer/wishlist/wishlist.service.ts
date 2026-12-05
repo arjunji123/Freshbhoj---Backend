@@ -37,19 +37,20 @@ export class WishlistService {
   }
 
   async toggleMeal(userId: string, mealId: string) {
-    const meal = await this.prisma.meal.findUnique({ where: { id: mealId }, select: { id: true } });
+    const meal = await this.prisma.meal.findFirst({
+      where: { id: mealId, kitchen: { status: 'ACTIVE' } },
+      select: { id: true },
+    });
     if (!meal) throw new NotFoundException('Meal not found');
 
-    const existing = await this.prisma.favorite.findUnique({
-      where: { userId_mealId: { userId, mealId } },
-    });
+    const removed = await this.prisma.favorite.deleteMany({ where: { userId, mealId } });
+    if (removed.count > 0) return { mealId, isFavorite: false };
 
-    if (existing) {
-      await this.prisma.favorite.delete({ where: { id: existing.id } });
-      return { mealId, isFavorite: false };
+    try {
+      await this.prisma.favorite.create({ data: { userId, mealId } });
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw error;
     }
-
-    await this.prisma.favorite.create({ data: { userId, mealId } });
     return { mealId, isFavorite: true };
   }
 

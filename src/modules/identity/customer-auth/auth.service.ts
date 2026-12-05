@@ -15,6 +15,7 @@ import { SmsService } from './sms.service';
 import { ReferralService } from '../../platform/referral/referral.service';
 import { User, OtpPurpose, UserStatus } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { randomInt } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { normalizePhone } from '../../../common/utils/phone';
 import { getReviewerOtp } from '../../../common/utils/reviewer-phones';
@@ -267,7 +268,8 @@ export class AuthService {
 
     // Fallback to reading from Database OTP log (because Redis is disabled)
     const otpLog = await this.prisma.otpLog.findFirst({
-      where: { phone, isUsed: false, expiresAt: { gt: new Date() } },
+      // Only a LOGIN code can log in — a code issued for account deletion must not.
+      where: { phone, purpose: OtpPurpose.LOGIN, isUsed: false, expiresAt: { gt: new Date() } },
       orderBy: { createdAt: 'desc' },
     });
     const storedHash = otpLog?.otp;
@@ -287,12 +289,25 @@ export class AuthService {
     }
     await this.rateLimit.clearOtpFailures('customer', phone);
 
+    // Single-use, atomically: of two concurrent verifies with the same code, only one wins.
+    const claimed = await this.prisma.otpLog.updateMany({
+      where: { id: otpLog.id, isUsed: false },
+      data: { isUsed: true },
+    });
+    if (claimed.count === 0) {
+      throw new BadRequestException('OTP expired or not found. Please request a new OTP.');
+    }
+
     // Clear OTP from Redis
     await this.redis.deleteOtp(phone);
 
     // ── Find or create user ────────────────────────────────────────────────
     let user = await this.prisma.user.findUnique({ where: { phone } });
     let isNewUser = false;
+
+    if (user?.status === UserStatus.BANNED) {
+      throw new UnauthorizedException('Your account has been suspended');
+    }
 
     if (!user) {
       // New user — create with PENDING_PROFILE status
@@ -379,11 +394,19 @@ export class AuthService {
       throw new UnauthorizedException('Refresh token not found or revoked');
     }
 
-    // Rotate: revoke old, issue new
-    await this.prisma.refreshToken.update({
-      where: { id: storedToken.id },
+    if (storedToken.user.status === UserStatus.BANNED || storedToken.user.status === UserStatus.DELETED) {
+      throw new UnauthorizedException('This account is no longer active');
+    }
+
+    // Rotate: revoke old, issue new. The conditional update makes a replayed
+    // (or concurrently double-submitted) refresh token fail instead of minting two sessions.
+    const rotated = await this.prisma.refreshToken.updateMany({
+      where: { id: storedToken.id, isRevoked: false },
       data: { isRevoked: true },
     });
+    if (rotated.count === 0) {
+      throw new UnauthorizedException('Refresh token not found or revoked');
+    }
 
     return this.generateTokenPair(storedToken.user);
   }
@@ -394,11 +417,17 @@ export class AuthService {
 
   async logout(userId: string, refreshToken?: string): Promise<void> {
     if (refreshToken) {
-      // Revoke specific token
-      await this.prisma.refreshToken.updateMany({
-        where: { userId, isRevoked: false },
-        data: { isRevoked: true },
+      // Revoke only the session this token belongs to — other devices stay signed in.
+      const active = await this.prisma.refreshToken.findMany({
+        where: { userId, isRevoked: false, expiresAt: { gt: new Date() } },
+        select: { id: true, token: true },
       });
+      for (const candidate of active) {
+        if (await bcrypt.compare(refreshToken, candidate.token)) {
+          await this.prisma.refreshToken.update({ where: { id: candidate.id }, data: { isRevoked: true } });
+          break;
+        }
+      }
     } else {
       // Revoke all tokens (logout from all devices)
       await this.prisma.refreshToken.updateMany({
@@ -437,7 +466,7 @@ export class AuthService {
     const digits = '0123456789';
     let otp = '';
     for (let i = 0; i < length; i++) {
-      otp += digits[Math.floor(Math.random() * 10)];
+      otp += digits[randomInt(0, 10)];
     }
     return otp;
   }

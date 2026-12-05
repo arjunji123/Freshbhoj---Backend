@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { assertPaymentsEnabled } from '../../../../common/utils/payments';
 import { Prisma, WalletTransactionReason } from '@prisma/client';
 import { PrismaService } from '../../../../prisma/prisma.service';
-import { getIstCalendarDate } from '../../../../common/utils/kitchen';
+import { getIstCalendarDate, istMidnightUtcOf } from '../../../../common/utils/kitchen';
 import { paginate, toSkip } from '../../../../common/dto/pagination.dto';
 
 type CreditDebitOpts = {
@@ -50,14 +50,18 @@ export class WalletService {
 
   async debit(kitchenId: string, amountRs: number, reason: WalletTransactionReason, opts: CreditDebitOpts) {
     const db = opts.tx ?? this.prisma;
-    const wallet = await this.getOrCreateWallet(kitchenId, db);
-    if (wallet.balanceRs < amountRs) {
+    await this.getOrCreateWallet(kitchenId, db);
+    // Conditional decrement — a read-then-write check would let concurrent debits overdraw.
+    const guarded = await db.kitchenWallet.updateMany({
+      where: { kitchenId, balanceRs: { gte: amountRs } },
+      data: { balanceRs: { decrement: amountRs } },
+    });
+    if (guarded.count === 0) {
       throw new BadRequestException('Insufficient wallet balance — add money to your wallet and try again');
     }
     const updated = await db.kitchenWallet.update({
       where: { kitchenId },
       data: {
-        balanceRs: { decrement: amountRs },
         transactions: {
           create: { type: 'DEBIT', reason, amountRs, description: opts.description, referenceId: opts.referenceId },
         },
@@ -126,7 +130,8 @@ export class WalletService {
 
   private getIstStartOfMonth(): Date {
     const today = getIstCalendarDate();
-    return new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
+    // Compared against real timestamps (createdAt), so convert to genuine IST midnight.
+    return istMidnightUtcOf(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1)));
   }
 
   private async requireKitchen(accountId: string) {

@@ -214,19 +214,20 @@ export class KitchensService {
 
     const where: Prisma.MealWhereInput = { kitchenId };
 
-    const [rows, total, favorites] = await Promise.all([
+    const [rows, total] = await Promise.all([
       this.prisma.meal.findMany({
         where,
         select: MEAL_CARD_SELECT,
-        orderBy: [{ isBestseller: 'desc' }, { isAvailable: 'desc' }, { orderCount: 'desc' }],
+        // `id` tiebreak keeps pagination stable when the sort keys tie.
+        orderBy: [{ isBestseller: 'desc' }, { isAvailable: 'desc' }, { orderCount: 'desc' }, { id: 'asc' }],
         skip: toSkip(page, limit),
         take: limit,
       }),
       this.prisma.meal.count({ where }),
-      userId
-        ? this.prisma.favorite.findMany({ where: { userId }, select: { mealId: true } })
-        : Promise.resolve([]),
     ]);
+    const favorites = userId && rows.length
+      ? await this.prisma.favorite.findMany({ where: { userId, mealId: { in: rows.map((r) => r.id) } }, select: { mealId: true } })
+      : [];
 
     const favouriteIds = new Set(favorites.map((f) => f.mealId));
     return paginate(rows.map((r) => toMealCard(r, favouriteIds)), page, limit, total);
@@ -267,31 +268,26 @@ export class KitchensService {
   async toggleFollow(userId: string, kitchenId: string) {
     await this.assertExists(kitchenId);
 
-    const existing = await this.prisma.kitchenFollow.findUnique({
-      where: { userId_kitchenId: { userId, kitchenId } },
-    });
-
-    if (existing) {
-      const [, kitchen] = await this.prisma.$transaction([
-        this.prisma.kitchenFollow.delete({ where: { id: existing.id } }),
-        this.prisma.kitchen.update({
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        // deleteMany's count says atomically whether the follow existed, so
+        // concurrent taps can't skew followerCount.
+        const removed = await tx.kitchenFollow.deleteMany({ where: { userId, kitchenId } });
+        if (removed.count === 0) await tx.kitchenFollow.create({ data: { userId, kitchenId } });
+        const kitchen = await tx.kitchen.update({
           where: { id: kitchenId },
-          data: { followerCount: { decrement: 1 } },
+          data: { followerCount: { [removed.count > 0 ? 'decrement' : 'increment']: 1 } },
           select: { followerCount: true },
-        }),
-      ]);
-      return { kitchenId, isFollowing: false, followerCount: kitchen.followerCount };
+        });
+        return { kitchenId, isFollowing: removed.count === 0, followerCount: Math.max(kitchen.followerCount, 0) };
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const kitchen = await this.prisma.kitchen.findUniqueOrThrow({ where: { id: kitchenId }, select: { followerCount: true } });
+        return { kitchenId, isFollowing: true, followerCount: kitchen.followerCount };
+      }
+      throw error;
     }
-
-    const [, kitchen] = await this.prisma.$transaction([
-      this.prisma.kitchenFollow.create({ data: { userId, kitchenId } }),
-      this.prisma.kitchen.update({
-        where: { id: kitchenId },
-        data: { followerCount: { increment: 1 } },
-        select: { followerCount: true },
-      }),
-    ]);
-    return { kitchenId, isFollowing: true, followerCount: kitchen.followerCount };
   }
 
   async listFollowed(userId: string, page = 1, limit = 20): Promise<Paginated<any>> {

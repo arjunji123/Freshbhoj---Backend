@@ -135,10 +135,9 @@ export class PremiumService {
    * round has zero premium rows and is therefore untouched by this check.
    */
   async checkReelPublishAllowed(kitchenId: string): Promise<void> {
-    const sub = await this.prisma.kitchenPremiumSubscription.findUnique({
-      where: { kitchenId },
-      select: { tier: true, status: true, currentPeriodEnd: true },
-    });
+    // Settle first: a lapsed period must renew/expire before it is used to
+    // compute the reel quota window (an expired Basic plan is unrestricted).
+    const sub = await this.settleIfNeeded(kitchenId);
     if (!sub || sub.tier !== PremiumTier.BASIC || sub.status !== PremiumSubscriptionStatus.ACTIVE) return;
 
     const periodStartCalendar = new Date(sub.currentPeriodEnd.getTime() - (PREMIUM_CYCLE_DAYS - 1) * DAY_MS);
@@ -187,15 +186,24 @@ export class PremiumService {
 
     if (sub.autoRenew) {
       try {
-        return await this.prisma.$transaction(async (tx) => {
+        const renewed = await this.prisma.$transaction(async (tx) => {
+          const newPeriodEnd = new Date(today.getTime() + (PREMIUM_CYCLE_DAYS - 1) * DAY_MS);
+          // Claim the renewal first: a concurrent read that already renewed
+          // moved currentPeriodEnd, so only one request ever charges the wallet.
+          const claimed = await tx.kitchenPremiumSubscription.updateMany({
+            where: { kitchenId, status: PremiumSubscriptionStatus.ACTIVE, currentPeriodEnd: sub.currentPeriodEnd },
+            data: { currentPeriodEnd: newPeriodEnd },
+          });
+          if (claimed.count === 0) return null;
           await this.walletService.debit(kitchenId, sub.priceRs, WalletTransactionReason.PREMIUM_PLAN, {
             referenceId: sub.id,
             description: `${sub.tier} plan — renewal`,
             tx,
           });
-          const newPeriodEnd = new Date(today.getTime() + (PREMIUM_CYCLE_DAYS - 1) * DAY_MS);
-          return tx.kitchenPremiumSubscription.update({ where: { kitchenId }, data: { currentPeriodEnd: newPeriodEnd } });
+          return tx.kitchenPremiumSubscription.findUniqueOrThrow({ where: { kitchenId } });
         });
+        // null: someone else renewed/changed it concurrently — serve the current row.
+        return renewed ?? (await this.prisma.kitchenPremiumSubscription.findUnique({ where: { kitchenId } }));
       } catch {
         // Insufficient balance — fall through to expiry below.
       }

@@ -14,6 +14,7 @@ import { ReelsService } from './reels.service';
 import { ReelFeedQueryDto } from './dto/reels.dto';
 import { Public } from '../../../common/decorators/public.decorator';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
+import { ClientIp } from '../../../common/decorators/client-ip.decorator';
 import { OptionalUser } from '../../../common/decorators/optional-user.decorator';
 import { PaginationQueryDto } from '../../../common/dto/pagination.dto';
 import {
@@ -93,8 +94,8 @@ export class ReelsController {
     description: 'Fire-and-forget from the player — a dropped ping is not worth surfacing.',
   })
   @ApiEnvelope(ReelEngagementAckDto)
-  async view(@Param('id', ParseUUIDPipe) id: string) {
-    return { message: 'View recorded', data: await this.reelsService.recordView(id) };
+  async view(@Param('id', ParseUUIDPipe) id: string, @ClientIp() ip: string) {
+    return { message: 'View recorded', data: await this.reelsService.recordView(id, ip) };
   }
 
   @Public()
@@ -102,7 +103,7 @@ export class ReelsController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Record a share' })
   @ApiEnvelope(ReelEngagementAckDto)
-  async share(@Param('id', ParseUUIDPipe) id: string) {
-    return { message: 'Share recorded', data: await this.reelsService.recordShare(id) };
+  async share(@Param('id', ParseUUIDPipe) id: string, @ClientIp() ip: string) {
+    return { message: 'Share recorded', data: await this.reelsService.recordShare(id, ip) };
   }
 }

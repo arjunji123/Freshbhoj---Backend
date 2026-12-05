@@ -59,28 +59,33 @@ export class PayoutsService {
 
   async request(accountId: string) {
     const kitchen = await this.requireKitchen(accountId);
-    const { availableForPayout } = await this.computeEarnings(kitchen.id, accountId);
-    if (availableForPayout <= 0) {
-      throw new BadRequestException('Nothing available to pay out right now');
-    }
 
     const bankAccount = await this.prisma.kitchenBankAccount.findUnique({ where: { accountId } });
     if (!bankAccount) {
       throw new BadRequestException('Add your bank details before requesting a payout');
     }
 
-    const payout = await this.prisma.payout.create({
-      data: {
-        accountId,
-        amount: availableForPayout,
-        status: PayoutStatus.REQUESTED,
-        bankAccountSnapshot: {
-          accountHolderName: bankAccount.accountHolderName,
-          accountNumberLast4: bankAccount.accountNumberLast4,
-          ifsc: bankAccount.ifsc,
-          bankName: bankAccount.bankName,
-        } as Prisma.InputJsonValue,
-      },
+    // The balance check and the insert must be serialised per account — two
+    // concurrent requests would otherwise both see the full balance available.
+    const payout = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'payout:' + accountId}))`;
+      const { availableForPayout } = await this.computeEarnings(kitchen.id, accountId, tx);
+      if (availableForPayout <= 0) {
+        throw new BadRequestException('Nothing available to pay out right now');
+      }
+      return tx.payout.create({
+        data: {
+          accountId,
+          amount: availableForPayout,
+          status: PayoutStatus.REQUESTED,
+          bankAccountSnapshot: {
+            accountHolderName: bankAccount.accountHolderName,
+            accountNumberLast4: bankAccount.accountNumberLast4,
+            ifsc: bankAccount.ifsc,
+            bankName: bankAccount.bankName,
+          } as Prisma.InputJsonValue,
+        },
+      });
     });
     return this.toPayoutDto(payout);
   }
@@ -92,7 +97,7 @@ export class PayoutsService {
     const [orders, payouts] = await Promise.all([
       this.prisma.order.findMany({
         where: { kitchenId: kitchen.id, status: OrderStatus.DELIVERED },
-        select: { id: true, orderNumber: true, totalAmount: true, createdAt: true },
+        select: { id: true, orderNumber: true, totalAmount: true, createdAt: true, deliveredAt: true },
         orderBy: { createdAt: 'desc' },
         take: TRANSACTION_SOURCE_CAP,
       }),
@@ -112,7 +117,7 @@ export class PayoutsService {
         sign: 1 as const,
         status: OrderStatus.DELIVERED as string,
         label: `Order #${o.orderNumber}`,
-        occurredAt: o.createdAt,
+        occurredAt: o.deliveredAt ?? o.createdAt,
       })),
       ...payouts.map((p) => ({
         id: p.id,
@@ -155,10 +160,7 @@ export class PayoutsService {
     if (payout.status !== PayoutStatus.REQUESTED) {
       throw new BadRequestException(`Cannot process a payout that is ${payout.status}`);
     }
-    const updated = await this.prisma.payout.update({
-      where: { id },
-      data: { status: PayoutStatus.PROCESSING, processedAt: new Date() },
-    });
+    const updated = await this.claim(id, [PayoutStatus.REQUESTED], { status: PayoutStatus.PROCESSING, processedAt: new Date() });
     await this.notifyAccount(updated.accountId, 'Payout processing', `Your payout of ₹${updated.amount} is now being processed.`);
     return this.toPayoutDto(updated);
   }
@@ -168,20 +170,19 @@ export class PayoutsService {
     if (payout.status !== PayoutStatus.PROCESSING) {
       throw new BadRequestException(`Cannot complete a payout that is ${payout.status}`);
     }
-    const updated = await this.prisma.payout.update({
-      where: { id },
-      data: { status: PayoutStatus.PAID, paidAt: new Date(), transferRef },
-    });
+    const updated = await this.claim(id, [PayoutStatus.PROCESSING], { status: PayoutStatus.PAID, paidAt: new Date(), transferRef });
     await this.notifyAccount(updated.accountId, 'Payout completed', `₹${updated.amount} has been transferred to your bank account.`);
     return this.toPayoutDto(updated);
   }
 
   async adminFail(id: string, reason: string) {
     const payout = await this.requirePayout(id);
-    const updated = await this.prisma.payout.update({
-      where: { id },
-      data: { status: PayoutStatus.FAILED, failureReason: reason },
-    });
+    // A PAID payout has already left the building; failing it would free the
+    // balance for a second payout.
+    if (payout.status !== PayoutStatus.REQUESTED && payout.status !== PayoutStatus.PROCESSING) {
+      throw new BadRequestException(`Cannot fail a payout that is ${payout.status}`);
+    }
+    const updated = await this.claim(id, [PayoutStatus.REQUESTED, PayoutStatus.PROCESSING], { status: PayoutStatus.FAILED, failureReason: reason });
     await this.notifyAccount(updated.accountId, 'Payout failed', reason);
     return this.toPayoutDto(updated);
   }
@@ -194,17 +195,17 @@ export class PayoutsService {
    * netEarnings = sum(DELIVERED order totalAmount) × (1 − commission), floored to whole rupees.
    * availableForPayout = max(0, netEarnings − totalPaidOut − pendingRequests).
    */
-  private async computeEarnings(kitchenId: string, accountId: string) {
+  private async computeEarnings(kitchenId: string, accountId: string, db: Prisma.TransactionClient | PrismaService = this.prisma) {
     const [deliveredAgg, paidAgg, pendingAgg] = await Promise.all([
-      this.prisma.order.aggregate({
+      db.order.aggregate({
         where: { kitchenId, status: OrderStatus.DELIVERED },
         _sum: { totalAmount: true },
       }),
-      this.prisma.payout.aggregate({
+      db.payout.aggregate({
         where: { accountId, status: PayoutStatus.PAID },
         _sum: { amount: true },
       }),
-      this.prisma.payout.aggregate({
+      db.payout.aggregate({
         where: { accountId, status: { in: [PayoutStatus.REQUESTED, PayoutStatus.PROCESSING] } },
         _sum: { amount: true },
       }),
@@ -223,6 +224,13 @@ export class PayoutsService {
     const kitchen = await this.prisma.kitchen.findUnique({ where: { accountId }, select: { id: true } });
     if (!kitchen) throw new BadRequestException('Complete onboarding to create your kitchen first');
     return kitchen;
+  }
+
+  /** Atomic status transition so two admin clicks can't both act on the same payout. */
+  private async claim(id: string, from: PayoutStatus[], data: Prisma.PayoutUpdateManyMutationInput): Promise<Payout> {
+    const claimed = await this.prisma.payout.updateMany({ where: { id, status: { in: from } }, data });
+    if (claimed.count === 0) throw new BadRequestException('This payout was already updated');
+    return this.requirePayout(id);
   }
 
   private async requirePayout(id: string): Promise<Payout> {

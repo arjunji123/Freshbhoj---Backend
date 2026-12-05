@@ -49,8 +49,8 @@ export class FssaiAssistanceService {
     const request = await this.requireActiveRequest(accountId);
     await this.prisma.fssaiAssistanceDocument.upsert({
       where: { requestId_type: { requestId: request.id, type: dto.type } },
-      update: { fileUrl: this.upload.normalizeStoredUrl(dto.fileUrl), status: 'PENDING', remarks: null },
-      create: { requestId: request.id, type: dto.type, fileUrl: this.upload.normalizeStoredUrl(dto.fileUrl) },
+      update: { fileUrl: this.upload.normalizeOwnedUrl(dto.fileUrl, accountId), status: 'PENDING', remarks: null },
+      create: { requestId: request.id, type: dto.type, fileUrl: this.upload.normalizeOwnedUrl(dto.fileUrl, accountId) },
     });
     return this.getStatus(accountId);
   }
@@ -173,6 +173,16 @@ export class FssaiAssistanceService {
   }
 
   async adminApprove(id: string, dto: { licenseNumber: string; validFrom: string; validTill: string; certificateUrl?: string }) {
+    const current = await this.prisma.fssaiAssistanceRequest.findUniqueOrThrow({ where: { id } });
+    if (
+      current.status !== FssaiAssistanceStatus.DOCUMENTS_SUBMITTED &&
+      current.status !== FssaiAssistanceStatus.APPLICATION_FILED
+    ) {
+      throw new BadRequestException(`Cannot approve a request that is ${current.status}`);
+    }
+    if (new Date(dto.validTill).getTime() <= new Date(dto.validFrom).getTime()) {
+      throw new BadRequestException('validTill must be after validFrom');
+    }
     const updated = await this.prisma.fssaiAssistanceRequest.update({
       where: { id },
       data: {
@@ -184,6 +194,8 @@ export class FssaiAssistanceService {
         certificateUrl: dto.certificateUrl,
       },
     });
+    // The issued licence number is a public trust signal on the kitchen profile, same as an uploaded one.
+    await this.prisma.kitchen.updateMany({ where: { accountId: updated.accountId }, data: { fssaiLicense: dto.licenseNumber } });
     await this.notifyAccount(
       updated.accountId,
       'FSSAI licence approved',
@@ -193,6 +205,10 @@ export class FssaiAssistanceService {
   }
 
   async adminReject(id: string, reason: string) {
+    const current = await this.prisma.fssaiAssistanceRequest.findUniqueOrThrow({ where: { id } });
+    if (!NON_TERMINAL.includes(current.status)) {
+      throw new BadRequestException(`Cannot reject a request that is ${current.status}`);
+    }
     const updated = await this.prisma.fssaiAssistanceRequest.update({
       where: { id },
       data: { status: FssaiAssistanceStatus.REJECTED, rejectionReason: reason },

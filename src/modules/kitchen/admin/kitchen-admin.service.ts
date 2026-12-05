@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { KitchenAccountStatus } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { OnboardingService } from '../onboarding/onboarding.service';
@@ -30,11 +30,22 @@ export class KitchenAdminService {
     }));
   }
 
-  approve(accountId: string) {
+  /** Only an application that is actually waiting in the review queue can be decided on. */
+  private async assertUnderReview(accountId: string) {
+    const account = await this.prisma.kitchenAccount.findUnique({ where: { id: accountId }, select: { status: true } });
+    if (!account) throw new NotFoundException('Kitchen account not found');
+    if (account.status !== KitchenAccountStatus.UNDER_REVIEW) {
+      throw new BadRequestException(`This application is ${account.status}, not awaiting review`);
+    }
+  }
+
+  async approve(accountId: string) {
+    await this.assertUnderReview(accountId);
     return this.onboardingService.approve(accountId);
   }
 
-  reject(accountId: string, reason: string) {
+  async reject(accountId: string, reason: string) {
+    await this.assertUnderReview(accountId);
     return this.onboardingService.reject(accountId, reason);
   }
 }

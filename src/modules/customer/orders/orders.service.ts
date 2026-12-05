@@ -222,7 +222,12 @@ export class OrdersService {
       }
 
       if (isImmediate) {
-        await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
+        // Emptying the cart doubles as a guard against a double-submit: if a
+        // concurrent request already consumed these items, abort this order.
+        const cleared = await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
+        if (cleared.count === 0) {
+          throw new ConflictException('Your cart changed — this order was already placed');
+        }
         await tx.cart.update({
           where: { id: cart.id },
           data: { couponCode: null, coinsToRedeem: 0, sourceStoryId: null, sourceReelId: null },
@@ -268,6 +273,15 @@ export class OrdersService {
     const cart = await this.cartService.ensureCart(userId);
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      // Claim the PENDING_PAYMENT -> PLACED transition atomically so a double
+      // tap / retried callback can't debit coins and bump counters twice.
+      const claimed = await tx.order.updateMany({
+        where: { id: orderId, status: OrderStatus.PENDING_PAYMENT },
+        data: { status: OrderStatus.PLACED },
+      });
+      if (claimed.count === 0) {
+        throw new BadRequestException('This order is not awaiting payment');
+      }
       const result = await tx.order.update({
         where: { id: orderId },
         data: {
@@ -434,6 +448,14 @@ export class OrdersService {
 
     const reason = dto.reason ?? 'Cancelled by customer';
     const updated = await this.prisma.$transaction(async (tx) => {
+      // Atomic claim: two concurrent cancels must not both refund the wallet/coins.
+      const claimed = await tx.order.updateMany({
+        where: { id: orderId, status: { in: CUSTOMER_CANCELLABLE } },
+        data: { status: OrderStatus.CANCELLED },
+      });
+      if (claimed.count === 0) {
+        throw new BadRequestException('This order can no longer be cancelled');
+      }
       const row = await tx.order.update({
         where: { id: orderId },
         data: {
@@ -465,6 +487,13 @@ export class OrdersService {
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.order.updateMany({
+        where: { id: orderId, status: order.status },
+        data: { status: next },
+      });
+      if (claimed.count === 0) {
+        throw new ConflictException('The order status changed — please refresh and try again');
+      }
       const row = await tx.order.update({
         where: { id: orderId },
         data: {
@@ -691,13 +720,20 @@ export class OrdersService {
    */
   private async settleCancellation(
     tx: Prisma.TransactionClient,
-    order: { id: string; userId: string; orderNumber: string; status: OrderStatus; paymentMethod: PaymentMethod; paymentStatus: PaymentStatus; totalAmount: number; coinsRedeemed: number },
+    order: { id: string; userId: string; orderNumber: string; status: OrderStatus; paymentMethod: PaymentMethod; paymentStatus: PaymentStatus; totalAmount: number; coinsRedeemed: number; couponCode?: string | null },
   ) {
     if (order.paymentMethod === PaymentMethod.WALLET && order.paymentStatus === PaymentStatus.PAID) {
       await this.customerWalletService.credit(order.userId, order.totalAmount, 'REFUND', {
         referenceId: order.id,
         description: `Refund for cancelled order #${order.orderNumber}`,
         tx,
+      });
+    }
+    // The coupon slot is only consumed once an order leaves PENDING_PAYMENT.
+    if (order.couponCode && order.status !== OrderStatus.PENDING_PAYMENT) {
+      await tx.coupon.updateMany({
+        where: { code: order.couponCode, usedCount: { gt: 0 } },
+        data: { usedCount: { decrement: 1 } },
       });
     }
     if (order.coinsRedeemed > 0 && order.status !== OrderStatus.PENDING_PAYMENT) {

@@ -2,8 +2,9 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { ratingOrNull } from '../../../common/utils/rating';
 import { Prisma, ReelCampaignStatus, ReelStatus } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { RateLimitService } from '../../../redis/rate-limit.service';
 import { Paginated, paginate, toSkip } from '../../../common/dto/pagination.dto';
-import { getIstTodayDateOnly } from '../../../common/utils/kitchen';
+import { getIstCalendarDate } from '../../../common/utils/kitchen';
 import { ReelFeedQueryDto, ReelFeedType } from './dto/reels.dto';
 
 const REEL_SELECT = Prisma.validator<Prisma.ReelSelect>()({
@@ -49,7 +50,10 @@ type ReelRow = Prisma.ReelGetPayload<{ select: typeof REEL_SELECT }>;
 
 @Injectable()
 export class ReelsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly rateLimit: RateLimitService,
+  ) {}
 
   // ──────────────────────────────────────────────────────────────────────────
   // FEED
@@ -139,7 +143,7 @@ export class ReelsService {
     const reel = await this.prisma.reel.findFirst({
       // Same visibility rule as the feed — a reel from a kitchen that isn't
       // ACTIVE, or one the kitchen has paused, must not be reachable by id.
-      where: { id: reelId, isPaused: false, kitchen: { status: 'ACTIVE' } },
+      where: { id: reelId, status: ReelStatus.PUBLISHED, isPaused: false, kitchen: { status: 'ACTIVE' } },
       select: REEL_SELECT,
     });
     if (!reel) throw new NotFoundException('Reel not found');
@@ -160,51 +164,60 @@ export class ReelsService {
   async toggleLike(userId: string, reelId: string) {
     await this.assertExists(reelId);
 
-    const existing = await this.prisma.reelLike.findUnique({
-      where: { reelId_userId: { reelId, userId } },
-    });
-
-    if (existing) {
-      const [, reel] = await this.prisma.$transaction([
-        this.prisma.reelLike.delete({ where: { id: existing.id } }),
-        this.prisma.reel.update({
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        // deleteMany's count tells us atomically whether the like existed, so
+        // two concurrent un-likes can't both decrement the counter.
+        const removed = await tx.reelLike.deleteMany({ where: { reelId, userId } });
+        if (removed.count > 0) {
+          const reel = await tx.reel.update({
+            where: { id: reelId },
+            data: { likeCount: { decrement: 1 } },
+            select: { likeCount: true, hideLikeCount: true },
+          });
+          return { reelId, isLiked: false, likeCount: reel.hideLikeCount ? 0 : Math.max(reel.likeCount, 0) };
+        }
+        await tx.reelLike.create({ data: { reelId, userId } });
+        const reel = await tx.reel.update({
           where: { id: reelId },
-          data: { likeCount: { decrement: 1 } },
+          data: { likeCount: { increment: 1 } },
           select: { likeCount: true, hideLikeCount: true },
-        }),
-      ]);
-      return { reelId, isLiked: false, likeCount: reel.hideLikeCount ? 0 : reel.likeCount };
+        });
+        return { reelId, isLiked: true, likeCount: reel.hideLikeCount ? 0 : reel.likeCount };
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        // Lost a double-tap race to a concurrent like — already liked.
+        const current = await this.prisma.reel.findUnique({
+          where: { id: reelId },
+          select: { likeCount: true, hideLikeCount: true },
+        });
+        return { reelId, isLiked: true, likeCount: current?.hideLikeCount ? 0 : current?.likeCount ?? 0 };
+      }
+      throw error;
     }
-
-    const [, reel] = await this.prisma.$transaction([
-      this.prisma.reelLike.create({ data: { reelId, userId } }),
-      this.prisma.reel.update({
-        where: { id: reelId },
-        data: { likeCount: { increment: 1 } },
-        select: { likeCount: true, hideLikeCount: true },
-      }),
-    ]);
-    return { reelId, isLiked: true, likeCount: reel.hideLikeCount ? 0 : reel.likeCount };
   }
 
   async toggleSave(userId: string, reelId: string) {
     await this.assertExists(reelId);
 
-    const existing = await this.prisma.reelSave.findUnique({
-      where: { reelId_userId: { reelId, userId } },
-    });
+    const removed = await this.prisma.reelSave.deleteMany({ where: { reelId, userId } });
+    if (removed.count > 0) return { reelId, isSaved: false };
 
-    if (existing) {
-      await this.prisma.reelSave.delete({ where: { id: existing.id } });
-      return { reelId, isSaved: false };
+    try {
+      await this.prisma.reelSave.create({ data: { reelId, userId } });
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw error;
     }
-
-    await this.prisma.reelSave.create({ data: { reelId, userId } });
     return { reelId, isSaved: true };
   }
 
   /** Fire-and-forget from the player once a reel has been watched. */
-  async recordView(reelId: string) {
+  async recordView(reelId: string, ip = 'unknown') {
+    await this.assertExists(reelId);
+    // Public + unauthenticated, and views feed ad click stats — cap repeats per client.
+    const hit = await this.rateLimit.hit(`reel:view:${ip}:${reelId}`, 5, 3600);
+    if (!hit.allowed) return { reelId, recorded: false };
     await this.prisma.reel.updateMany({
       where: { id: reelId },
       data: { viewCount: { increment: 1 } },
@@ -213,7 +226,10 @@ export class ReelsService {
     return { reelId, recorded: true };
   }
 
-  async recordShare(reelId: string) {
+  async recordShare(reelId: string, ip = 'unknown') {
+    await this.assertExists(reelId);
+    const hit = await this.rateLimit.hit(`reel:share:${ip}:${reelId}`, 5, 3600);
+    if (!hit.allowed) return { reelId, recorded: false };
     await this.prisma.reel.updateMany({
       where: { id: reelId },
       data: { shareCount: { increment: 1 } },
@@ -222,7 +238,12 @@ export class ReelsService {
   }
 
   async listSaved(userId: string, page = 1, limit = 20): Promise<Paginated<any>> {
-    const where: Prisma.ReelSaveWhereInput = { userId };
+    // Saved reels that have since been unpublished/paused (or whose kitchen
+    // went inactive) must not leak back into the list.
+    const where: Prisma.ReelSaveWhereInput = {
+      userId,
+      reel: { status: ReelStatus.PUBLISHED, isPaused: false, kitchen: { status: 'ACTIVE' } },
+    };
 
     const [saves, total] = await Promise.all([
       this.prisma.reelSave.findMany({
@@ -326,7 +347,10 @@ export class ReelsService {
   }
 
   private async assertExists(reelId: string) {
-    const exists = await this.prisma.reel.findUnique({ where: { id: reelId }, select: { id: true } });
+    const exists = await this.prisma.reel.findFirst({
+      where: { id: reelId, status: ReelStatus.PUBLISHED, isPaused: false, kitchen: { status: 'ACTIVE' } },
+      select: { id: true },
+    });
     if (!exists) throw new NotFoundException('Reel not found');
   }
 
@@ -339,7 +363,7 @@ export class ReelsService {
     });
     if (!campaigns.length) return;
 
-    const date = getIstTodayDateOnly();
+    const date = getIstCalendarDate();
     await this.prisma.$transaction(
       campaigns.map((c) =>
         this.prisma.reelCampaignDailyStat.upsert({
@@ -362,7 +386,7 @@ export class ReelsService {
     });
     if (!campaign) return;
 
-    const date = getIstTodayDateOnly();
+    const date = getIstCalendarDate();
     await this.prisma.reelCampaignDailyStat.upsert({
       where: { campaignId_date: { campaignId: campaign.id, date } },
       update: { clicks: { increment: 1 } },

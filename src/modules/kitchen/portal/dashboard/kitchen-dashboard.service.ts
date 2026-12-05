@@ -32,7 +32,8 @@ export class KitchenDashboardService {
       ...weeklyRevenueAggs
     ] = await Promise.all([
       this.prisma.order.findMany({
-        where: { kitchenId: kitchen.id, createdAt: { gte: startOfDay } },
+        // Unpaid / cancelled orders never became business — keep them out of today's numbers.
+        where: { kitchenId: kitchen.id, createdAt: { gte: startOfDay }, status: { notIn: [OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELLED] } },
         select: { totalAmount: true },
       }),
       this.prisma.order.count({

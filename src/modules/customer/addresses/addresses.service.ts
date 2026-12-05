@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Address } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CreateAddressDto, UpdateAddressDto } from './dto/address.dto';
@@ -23,6 +23,9 @@ export class AddressesService {
 
   async create(userId: string, dto: CreateAddressDto): Promise<Address> {
     const existingCount = await this.prisma.address.count({ where: { userId } });
+    if (existingCount >= 20) {
+      throw new BadRequestException('You can save up to 20 addresses — remove one to add another');
+    }
     // The first address a user saves is always their default.
     const shouldBeDefault = dto.isDefault === true || existingCount === 0;
 
@@ -53,7 +56,10 @@ export class AddressesService {
   }
 
   async update(userId: string, id: string, dto: UpdateAddressDto): Promise<Address> {
-    await this.findOne(userId, id);
+    const current = await this.findOne(userId, id);
+    // Un-defaulting the only default would leave the user without one; setting
+    // another address as default is the way to move it.
+    if (dto.isDefault === false && current.isDefault) delete dto.isDefault;
 
     return this.prisma.$transaction(async (tx) => {
       if (dto.isDefault) {

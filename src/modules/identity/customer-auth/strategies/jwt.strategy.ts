@@ -32,6 +32,10 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       throw new UnauthorizedException('User not found or deactivated');
     }
 
+    if (user.status === 'DELETED') {
+      throw new UnauthorizedException('User not found or deactivated');
+    }
+
     if (user.status === 'BANNED') {
       throw new UnauthorizedException('Your account has been suspended');
     }

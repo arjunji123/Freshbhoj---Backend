@@ -124,7 +124,7 @@ export class CartService {
         kitchenId: true,
         isAvailable: true,
         customizationGroups: {
-          select: { id: true, options: { select: { id: true, isAvailable: true } } },
+          select: { id: true, name: true, maxSelect: true, options: { select: { id: true, isAvailable: true } } },
         },
       },
     });
@@ -309,9 +309,9 @@ export class CartService {
   // ──────────────────────────────────────────────────────────────────────────
 
   async ensureCart(userId: string): Promise<Cart> {
-    const existing = await this.prisma.cart.findUnique({ where: { userId } });
-    if (existing) return existing;
-    return this.prisma.cart.create({ data: { userId } });
+    // Upsert, not find-then-create — concurrent first requests would otherwise
+    // hit the unique(userId) constraint and surface as a 500.
+    return this.prisma.cart.upsert({ where: { userId }, create: { userId }, update: {} });
   }
 
   async getDetailedItems(userId: string): Promise<CartItemRow[]> {
@@ -464,10 +464,13 @@ export class CartService {
   }
 
   private assertValidCustomizations(
-    meal: { customizationGroups: { options: { id: string; isAvailable: boolean }[] }[] },
+    meal: { customizationGroups: { name?: string; maxSelect?: number; options: { id: string; isAvailable: boolean }[] }[] },
     customizationIds: string[],
   ) {
     if (!customizationIds.length) return;
+    if (new Set(customizationIds).size !== customizationIds.length) {
+      throw new BadRequestException('Each add-on can only be selected once');
+    }
 
     const available = new Set(
       meal.customizationGroups.flatMap((g) => g.options.filter((o) => o.isAvailable).map((o) => o.id)),
@@ -475,6 +478,15 @@ export class CartService {
     const invalid = customizationIds.filter((id) => !available.has(id));
     if (invalid.length) {
       throw new BadRequestException('One or more selected add-ons are not available for this meal');
+    }
+
+    // A group's maxSelect (e.g. "pick one") must hold server-side, not just in the app UI.
+    const chosen = new Set(customizationIds);
+    for (const group of meal.customizationGroups) {
+      const picked = group.options.filter((o) => chosen.has(o.id)).length;
+      if (group.maxSelect && picked > group.maxSelect) {
+        throw new BadRequestException(`You can pick at most ${group.maxSelect} option(s) for ${group.name ?? 'this group'}`);
+      }
     }
   }
 

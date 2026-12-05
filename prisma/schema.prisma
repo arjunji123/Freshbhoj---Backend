@@ -806,6 +806,11 @@ model Order {
 
   @@index([userId, createdAt])
   @@index([kitchenId, status])
+  @@index([kitchenId, createdAt])
+  @@index([userId, status])
+  @@index([sourceReelId])
+  @@index([sourceStoryId])
+  @@index([userId, couponCode])
   @@map("orders")
 }
 
