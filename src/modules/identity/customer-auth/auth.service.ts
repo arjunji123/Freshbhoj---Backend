@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
+import { RateLimitService } from '../../../redis/rate-limit.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -49,6 +50,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    private readonly rateLimit: RateLimitService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly smsService: SmsService,
@@ -59,22 +61,10 @@ export class AuthService {
   // SEND OTP
   // ──────────────────────────────────────────────────────────────────────────
 
-  async sendOtp(rawPhone: string): Promise<OtpSendResult> {
+  async sendOtp(rawPhone: string, ip = 'unknown'): Promise<OtpSendResult> {
     const phone = normalizePhone(rawPhone);
 
-    // Rate limit check
-    const allowed = await this.redis.checkRateLimit(
-      `sms:${phone}`,
-      this.SMS_RATE_LIMIT,
-      this.SMS_RATE_WINDOW_SECONDS,
-    );
-
-    if (!allowed) {
-      throw new HttpException(
-        'Too many OTP requests. Please wait before requesting again.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    await this.rateLimit.assertOtpSendAllowed('customer', phone, ip);
 
     const isDevMode = this.configService.get<boolean>('app.otp.devMode', true);
     const otpLength = this.configService.get<number>('app.otp.length', 6);
@@ -146,20 +136,10 @@ export class AuthService {
   // session/token — a user can request deletion even if signed out.
   // ──────────────────────────────────────────────────────────────────────────
 
-  async requestAccountDeletion(rawPhone: string): Promise<OtpSendResult> {
+  async requestAccountDeletion(rawPhone: string, ip = 'unknown'): Promise<OtpSendResult> {
     const phone = normalizePhone(rawPhone);
 
-    const allowed = await this.redis.checkRateLimit(
-      `delete-otp:${phone}`,
-      this.SMS_RATE_LIMIT,
-      this.SMS_RATE_WINDOW_SECONDS,
-    );
-    if (!allowed) {
-      throw new HttpException(
-        'Too many requests. Please wait before trying again.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    await this.rateLimit.assertOtpSendAllowed('customer-del', phone, ip);
 
     const isDevMode = this.configService.get<boolean>('app.otp.devMode', true);
     const otpLength = this.configService.get<number>('app.otp.length', 6);
@@ -196,19 +176,11 @@ export class AuthService {
     return result;
   }
 
-  async confirmAccountDeletion(rawPhone: string, otp: string): Promise<{ message: string }> {
+  async confirmAccountDeletion(rawPhone: string, otp: string, ip = 'unknown'): Promise<{ message: string }> {
     const phone = normalizePhone(rawPhone);
     const maxAttempts = this.configService.get<number>('app.otp.maxAttempts', 5);
     const expiryMinutes = this.configService.get<number>('app.otp.expiryMinutes', 10);
-    const ttlSeconds = expiryMinutes * 60;
-
-    const attempts = await this.redis.incrementOtpAttempts(`delete-otp:${phone}`, ttlSeconds);
-    if (attempts > maxAttempts) {
-      throw new HttpException(
-        'Too many incorrect attempts. Please request a new code.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    await this.rateLimit.assertOtpVerifyAllowed('customer-del', phone, ip, maxAttempts);
 
     const otpLog = await this.prisma.otpLog.findFirst({
       where: { phone, purpose: OtpPurpose.ACCOUNT_DELETION, isUsed: false, expiresAt: { gt: new Date() } },
@@ -218,8 +190,10 @@ export class AuthService {
       throw new BadRequestException('Code expired or not found. Please request a new one.');
     }
     if (!(await bcrypt.compare(otp, otpLog.otp))) {
-      throw new UnauthorizedException(`Invalid code. ${maxAttempts - attempts} attempts remaining.`);
+      const left = await this.rateLimit.recordOtpFailure('customer-del', phone, ip, maxAttempts);
+      throw new UnauthorizedException(left > 0 ? `Invalid code. ${left} attempt(s) remaining.` : 'Invalid code. Too many attempts - please try again later.');
     }
+    await this.rateLimit.clearOtpFailures('customer-del', phone);
 
     await this.prisma.otpLog.update({ where: { id: otpLog.id }, data: { isUsed: true } });
 
@@ -285,20 +259,11 @@ export class AuthService {
   // VERIFY OTP
   // ──────────────────────────────────────────────────────────────────────────
 
-  async verifyOtp(rawPhone: string, otp: string): Promise<VerifyOtpResult> {
+  async verifyOtp(rawPhone: string, otp: string, ip = 'unknown'): Promise<VerifyOtpResult> {
     const phone = normalizePhone(rawPhone);
     const maxAttempts = this.configService.get<number>('app.otp.maxAttempts', 5);
     const expiryMinutes = this.configService.get<number>('app.otp.expiryMinutes', 10);
-    const ttlSeconds = expiryMinutes * 60;
-
-    // Check attempt count (anti-brute-force)
-    const attempts = await this.redis.incrementOtpAttempts(phone, ttlSeconds);
-    if (attempts > maxAttempts) {
-      throw new HttpException(
-        'Too many incorrect OTP attempts. Request a new OTP.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    await this.rateLimit.assertOtpVerifyAllowed('customer', phone, ip, maxAttempts);
 
     // Fallback to reading from Database OTP log (because Redis is disabled)
     const otpLog = await this.prisma.otpLog.findFirst({
@@ -313,10 +278,14 @@ export class AuthService {
     // Verify OTP
     const isValid = await bcrypt.compare(otp, storedHash);
     if (!isValid) {
+      const left = await this.rateLimit.recordOtpFailure('customer', phone, ip, maxAttempts);
       throw new UnauthorizedException(
-        `Invalid OTP. ${maxAttempts - attempts} attempts remaining.`,
+        left > 0
+          ? `Invalid OTP. ${left} attempt(s) remaining.`
+          : 'Invalid OTP. Too many attempts - please try again in 15 minutes.',
       );
     }
+    await this.rateLimit.clearOtpFailures('customer', phone);
 
     // Clear OTP from Redis
     await this.redis.deleteOtp(phone);

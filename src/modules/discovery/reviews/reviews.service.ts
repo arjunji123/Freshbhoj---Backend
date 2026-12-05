@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { ratingOrNull } from '../../../common/utils/rating';
 import { OrderStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { Paginated, paginate, toSkip } from '../../../common/dto/pagination.dto';
@@ -158,7 +159,7 @@ export class ReviewsService {
     const counts = new Map(grouped.map((g) => [g.rating, g._count.rating]));
 
     return {
-      average: Math.round((aggregate._avg.rating ?? 0) * 10) / 10,
+      average: aggregate._avg.rating == null ? null : Math.round(aggregate._avg.rating * 10) / 10,
       total,
       distribution: [5, 4, 3, 2, 1].map((star) => {
         const count = counts.get(star) ?? 0;

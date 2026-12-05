@@ -1,4 +1,5 @@
 import { Body, Controller, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
+import { ClientIp } from '../../../common/decorators/client-ip.decorator';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { KitchenAccount } from '@prisma/client';
 import { KitchenAuthService } from './kitchen-auth.service';
@@ -38,8 +39,8 @@ export class KitchenAuthController {
   })
   @ApiEnvelope(KitchenSendOtpResultDto)
   @ApiEnvelopeError(429, 'Too many OTP requests')
-  async sendOtp(@Body() dto: KitchenSendOtpDto) {
-    const result = await this.kitchenAuthService.sendOtp(dto.phone);
+  async sendOtp(@Body() dto: KitchenSendOtpDto, @ClientIp() ip: string) {
+    const result = await this.kitchenAuthService.sendOtp(dto.phone, ip);
     return {
       message: result.message,
       data: { expiresInMinutes: result.expiresInMinutes, ...(result.devOtp && { devOtp: result.devOtp }) },
@@ -56,8 +57,8 @@ export class KitchenAuthController {
   })
   @ApiEnvelope(KitchenVerifyOtpResultDto)
   @ApiEnvelopeError(401, 'Incorrect OTP')
-  async verifyOtp(@Body() dto: KitchenVerifyOtpDto) {
-    const result = await this.kitchenAuthService.verifyOtp(dto.phone, dto.otp);
+  async verifyOtp(@Body() dto: KitchenVerifyOtpDto, @ClientIp() ip: string) {
+    const result = await this.kitchenAuthService.verifyOtp(dto.phone, dto.otp, ip);
     return {
       message: result.isNewAccount
         ? 'Welcome to FreshBhoj Partner! Let’s set up your kitchen.'
@@ -89,8 +90,8 @@ export class KitchenAuthController {
   })
   @ApiEnvelope(KitchenSendOtpResultDto)
   @ApiEnvelopeError(429, 'Too many requests — wait before retrying')
-  async requestAccountDeletion(@Body() dto: KitchenSendOtpDto) {
-    const result = await this.kitchenAuthService.requestAccountDeletion(dto.phone);
+  async requestAccountDeletion(@Body() dto: KitchenSendOtpDto, @ClientIp() ip: string) {
+    const result = await this.kitchenAuthService.requestAccountDeletion(dto.phone, ip);
     return {
       message: result.message,
       data: { expiresInMinutes: result.expiresInMinutes, ...(result.devOtp && { devOtp: result.devOtp }) },
@@ -108,8 +109,8 @@ export class KitchenAuthController {
   @ApiEnvelopeNull({ description: 'Account deleted (or no account existed for this number)' })
   @ApiEnvelopeError(400, 'Code expired or not found')
   @ApiEnvelopeError(401, 'Incorrect code')
-  async confirmAccountDeletion(@Body() dto: KitchenVerifyOtpDto) {
-    const result = await this.kitchenAuthService.confirmAccountDeletion(dto.phone, dto.otp);
+  async confirmAccountDeletion(@Body() dto: KitchenVerifyOtpDto, @ClientIp() ip: string) {
+    const result = await this.kitchenAuthService.confirmAccountDeletion(dto.phone, dto.otp, ip);
     return { message: result.message, data: null };
   }
 

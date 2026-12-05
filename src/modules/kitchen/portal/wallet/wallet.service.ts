@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { assertPaymentsEnabled } from '../../../../common/utils/payments';
 import { Prisma, WalletTransactionReason } from '@prisma/client';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { getIstCalendarDate } from '../../../../common/utils/kitchen';
@@ -115,6 +116,7 @@ export class WalletService {
   }
 
   async topUp(accountId: string, amountRs: number) {
+    assertPaymentsEnabled('Adding money to your wallet');
     const kitchen = await this.requireKitchen(accountId);
     const { transaction } = await this.credit(kitchen.id, amountRs, 'TOPUP', {
       description: 'Money added to wallet',

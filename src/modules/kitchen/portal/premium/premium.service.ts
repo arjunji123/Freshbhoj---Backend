@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { assertPaymentsEnabled } from '../../../../common/utils/payments';
 import { PremiumSubscriptionStatus, PremiumTier, WalletTransactionReason } from '@prisma/client';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { getIstCalendarDate, istMidnightUtcOf } from '../../../../common/utils/kitchen';
@@ -106,6 +107,7 @@ export class PremiumService {
   }
 
   async purchase(accountId: string, dto: PurchasePremiumDto) {
+    assertPaymentsEnabled('Buying a premium plan');
     const kitchen = await this.requireKitchen(accountId);
     const priceRs = PRICE_PER_TIER_RS[dto.tier];
     const today = getIstCalendarDate();

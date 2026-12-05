@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { ratingOrNull } from '../../../common/utils/rating';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { Paginated, paginate, toSkip } from '../../../common/dto/pagination.dto';
@@ -140,7 +141,7 @@ export class MealsService {
         slug: kitchen.slug,
         locality: kitchen.locality,
         isVerified: kitchen.isVerified,
-        rating: kitchen.rating,
+        rating: ratingOrNull(kitchen.rating),
         mealCount: count,
         avgProteinG: Math.round(protein / count),
       }))

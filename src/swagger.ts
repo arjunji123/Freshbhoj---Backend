@@ -42,6 +42,9 @@ present — favourites, kitchen follows and reel likes are filled in for that us
  * routes — so `/swagger` really does sit at the root.
  */
 export function setupSwagger(app: INestApplication, apiPrefix = 'api/v1'): void {
+  // API docs (and a working "Try it out") are never exposed in production.
+  if (process.env.NODE_ENV === 'production' && process.env.ENABLE_SWAGGER !== 'true') return;
+
   const config = new DocumentBuilder()
     .setTitle('FreshBhoj API')
     .setDescription(DESCRIPTION)

@@ -41,4 +41,10 @@ export const ACTIVE_STATUSES: OrderStatus[] = [
   OrderStatus.OUT_FOR_DELIVERY,
 ];
 
-export const SUPPORT_WHATSAPP = '+919876543210';
+/**
+ * Support WhatsApp number, from env (SUPPORT_WHATSAPP, falling back to SUPPORT_PHONE).
+ * `null` when unset - never a fake placeholder number; clients hide the button then.
+ */
+export function getSupportWhatsapp(): string | null {
+  return process.env.SUPPORT_WHATSAPP || process.env.SUPPORT_PHONE || null;
+}

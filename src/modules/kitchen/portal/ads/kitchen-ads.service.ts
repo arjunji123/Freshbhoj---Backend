@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { assertPaymentsEnabled } from '../../../../common/utils/payments';
 import { ReelCampaign, ReelCampaignStatus, ReelStatus, WalletTransactionReason } from '@prisma/client';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { getIstCalendarDate } from '../../../../common/utils/kitchen';
@@ -32,6 +33,7 @@ export class KitchenAdsService {
   ) {}
 
   async create(accountId: string, dto: CreateCampaignDto) {
+    assertPaymentsEnabled('Boosting a reel');
     const kitchen = await this.requireKitchen(accountId);
     const reel = await this.prisma.reel.findUnique({
       where: { id: dto.reelId },
@@ -88,6 +90,7 @@ export class KitchenAdsService {
    * billed per whole day" idiom the rest of this service uses.
    */
   async updateBudget(kitchenId: string, campaignId: string, newDailyBudgetRs: number) {
+    assertPaymentsEnabled('Changing a boost budget');
     const campaign = await this.requireOwned(kitchenId, campaignId);
     if (campaign.status !== ReelCampaignStatus.ACTIVE) {
       throw new BadRequestException(`Cannot change the budget of a campaign that is ${campaign.status}`);

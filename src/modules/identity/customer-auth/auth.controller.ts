@@ -8,6 +8,7 @@ import {
   Request,
   Get,
 } from '@nestjs/common';
+import { ClientIp } from '../../../common/decorators/client-ip.decorator';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiBody } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { SendOtpDto, VerifyOtpDto, RefreshTokenDto, AccountTypeDto } from './dto/auth.dto';
@@ -49,8 +50,8 @@ export class AuthController {
   @ApiEnvelope(SendOtpResultDto, { description: 'OTP sent' })
   @ApiEnvelopeError(400, 'Not a valid Indian mobile number')
   @ApiEnvelopeError(429, 'Too many OTP requests — wait before retrying')
-  async sendOtp(@Body() dto: SendOtpDto) {
-    const result = await this.authService.sendOtp(dto.phone);
+  async sendOtp(@Body() dto: SendOtpDto, @ClientIp() ip: string) {
+    const result = await this.authService.sendOtp(dto.phone, ip);
     return {
       message: result.message,
       data: {
@@ -75,8 +76,8 @@ export class AuthController {
   @ApiBody({ type: SendOtpDto })
   @ApiEnvelope(SendOtpResultDto, { description: 'Code sent (if an account exists)' })
   @ApiEnvelopeError(429, 'Too many requests — wait before retrying')
-  async requestAccountDeletion(@Body() dto: SendOtpDto) {
-    const result = await this.authService.requestAccountDeletion(dto.phone);
+  async requestAccountDeletion(@Body() dto: SendOtpDto, @ClientIp() ip: string) {
+    const result = await this.authService.requestAccountDeletion(dto.phone, ip);
     return {
       message: result.message,
       data: {
@@ -103,8 +104,8 @@ export class AuthController {
   @ApiEnvelopeError(400, 'Code expired, not found, or the account owns a kitchen listing')
   @ApiEnvelopeError(401, 'Incorrect code')
   @ApiEnvelopeError(429, 'Too many incorrect attempts')
-  async confirmAccountDeletion(@Body() dto: VerifyOtpDto) {
-    const result = await this.authService.confirmAccountDeletion(dto.phone, dto.otp);
+  async confirmAccountDeletion(@Body() dto: VerifyOtpDto, @ClientIp() ip: string) {
+    const result = await this.authService.confirmAccountDeletion(dto.phone, dto.otp, ip);
     return { message: result.message, data: null };
   }
 
@@ -145,8 +146,8 @@ export class AuthController {
   @ApiEnvelopeError(400, 'OTP expired or never requested')
   @ApiEnvelopeError(401, 'Incorrect OTP — the message says how many attempts remain')
   @ApiEnvelopeError(429, 'Too many incorrect attempts — request a new OTP')
-  async verifyOtp(@Body() dto: VerifyOtpDto) {
-    const result = await this.authService.verifyOtp(dto.phone, dto.otp);
+  async verifyOtp(@Body() dto: VerifyOtpDto, @ClientIp() ip: string) {
+    const result = await this.authService.verifyOtp(dto.phone, dto.otp, ip);
     return {
       message: result.message,
       data: {

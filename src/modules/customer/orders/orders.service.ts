@@ -6,6 +6,8 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { assertPaymentMethodAllowed, assertPaymentsEnabled, defaultPaymentMethod } from '../../../common/utils/payments';
+import { ratingOrNull } from '../../../common/utils/rating';
 import {
   CoinTransactionReason,
   DeliverySlotType,
@@ -30,7 +32,7 @@ import {
   ACTIVE_STATUSES,
   ALLOWED_TRANSITIONS,
   CUSTOMER_CANCELLABLE,
-  SUPPORT_WHATSAPP,
+  getSupportWhatsapp,
   TRACKING_STEPS,
 } from './orders.constants';
 import { buildFitStreak } from './fit-streak';
@@ -130,7 +132,8 @@ export class OrdersService {
     const coins = await this.referralService.evaluateRedemption(userId, itemsTotal, cart.coinsToRedeem);
     const pricing = buildPriceBreakdown(itemsTotal, coupon.discount, coins.discount);
 
-    const paymentMethod = dto.paymentMethod ?? PaymentMethod.UPI;
+    const paymentMethod = dto.paymentMethod ?? defaultPaymentMethod();
+    assertPaymentMethodAllowed(paymentMethod);
     // COD skips the gateway and goes straight to PLACED (cash changes hands on
     // delivery); WALLET also goes straight to PLACED — the debit below *is*
     // the payment, there's no gateway round-trip to wait for. Everything else
@@ -253,6 +256,9 @@ export class OrdersService {
   // ──────────────────────────────────────────────────────────────────────────
 
   async confirmPayment(userId: string, orderId: string, dto: ConfirmPaymentDto) {
+    // The client saying "paid" is not proof of payment. Until a gateway verifies
+    // server-side, nothing may flip an order to PAID.
+    assertPaymentsEnabled('Online payment');
     const order = await this.getOwnedOrder(userId, orderId);
 
     if (order.status !== OrderStatus.PENDING_PAYMENT) {
@@ -565,7 +571,7 @@ export class OrdersService {
       itemCount: order.items.reduce((sum, i) => sum + i.quantity, 0),
       thumbnails: order.items.map((i) => i.imageUrl).filter(Boolean).slice(0, 3),
       itemSummary: order.items.map((i) => `${i.quantity}× ${i.name}`).join(', '),
-      kitchen: order.kitchen,
+      kitchen: { ...order.kitchen, rating: ratingOrNull(order.kitchen.rating) },
       placedAt: order.placedAt ?? order.createdAt,
       deliveredAt: order.deliveredAt,
       isActive: ACTIVE_STATUSES.includes(order.status),
@@ -612,7 +618,7 @@ export class OrdersService {
       cancelReason: order.cancelReason,
       canCancel: CUSTOMER_CANCELLABLE.includes(order.status),
       support: {
-        whatsapp: SUPPORT_WHATSAPP,
+        whatsapp: getSupportWhatsapp(),
         kitchenPhone: order.kitchen.contactPhone,
       },
     };

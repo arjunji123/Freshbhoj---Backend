@@ -420,7 +420,7 @@ const FAQS = [
   { category: 'ORDERS', question: 'Can I order from two kitchens at once?', answer: 'Not yet. A cart holds meals from one kitchen so your food arrives together and hot. Place a second order for another kitchen.' },
   { category: 'NUTRITION', question: 'Where does the nutrition data come from?', answer: 'Every partner kitchen submits weighed recipes, which our team verifies against IFCT reference values before a meal goes live.' },
   { category: 'NUTRITION', question: 'How accurate are the calorie counts?', answer: 'Values are per standard serving and accurate to roughly ±10%. Add-ons you select are counted separately on the meal page.' },
-  { category: 'PAYMENTS', question: 'Which payment methods do you accept?', answer: 'UPI (GPay, PhonePe, Paytm), credit and debit cards, wallets, and cash on delivery in serviceable areas.' },
+  { category: 'PAYMENTS', question: 'Which payment methods do you accept?', answer: 'Cash on delivery is available now. Online payments (UPI, cards, wallet) are coming soon.' },
   { category: 'PAYMENTS', question: 'My payment failed but money was deducted.', answer: 'Failed payments are auto-refunded to the source account within 5–7 working days. Message us on WhatsApp with your order ID and we will chase it for you.' },
   { category: 'DELIVERY', question: 'What are the delivery charges?', answer: 'Flat ₹45, and free on orders above ₹499.' },
   { category: 'DELIVERY', question: 'Which areas do you deliver to?', answer: 'We are live across eight localities in Jaipur, with more added every month. Check your area under Profile → Addresses.' },

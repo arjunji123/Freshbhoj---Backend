@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { assertPaymentMethodAllowed, defaultPaymentMethod } from '../../../../common/utils/payments';
 import {
   CoinTransactionReason,
   DayOfWeek,
@@ -24,9 +25,9 @@ const DAY_MS = 86_400_000;
 const DELIVERY_WINDOW_DAYS = 7;
 /** Every MONTHLY cycle is a flat 4 weeks — avoids true-calendar-month arithmetic
  * both here and in pricing below, so the two never drift out of sync. */
-const MONTHLY_CYCLE_WEEKS = 4;
+export const MONTHLY_CYCLE_WEEKS = 4;
 /** Placeholder flat per-meal price — no kitchen-authored price list/plan-authoring feature exists yet. */
-const PRICE_PER_MEAL_RS = 90;
+export const PRICE_PER_MEAL_RS = 90;
 
 const DAY_ORDER: DayOfWeek[] = [
   DayOfWeek.SUNDAY,
@@ -277,7 +278,8 @@ export class KitchenSubscriptionsService {
       pricePerCycle = this.computeBespokePrice(mealsPerDay, deliveryDays, billingCycle);
     }
 
-    const paymentMethod = dto.paymentMethod ?? PaymentMethod.UPI;
+    const paymentMethod = dto.paymentMethod ?? defaultPaymentMethod();
+    assertPaymentMethodAllowed(paymentMethod);
     const startDate = dto.startDate ? new Date(dto.startDate) : getIstCalendarDate();
 
     let address: { id: string; label: string; customLabel: string | null; receiverName: string | null; receiverPhone: string | null; line1: string; line2: string | null; landmark: string | null; locality: string | null; city: string; state: string; pincode: string; latitude: number | null; longitude: number | null } | null = null;

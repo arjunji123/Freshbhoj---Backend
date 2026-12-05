@@ -6,6 +6,7 @@ import {
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
+import { RateLimitService } from '../../../redis/rate-limit.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -46,30 +47,19 @@ export class KitchenAuthService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly smsService: SmsService,
+    private readonly rateLimit: RateLimitService,
   ) {}
 
   // ──────────────────────────────────────────────────────────────────────────
   // OTP
   // ──────────────────────────────────────────────────────────────────────────
 
-  async sendOtp(rawPhone: string) {
+  async sendOtp(rawPhone: string, ip = 'unknown') {
     const phone = normalizePhone(rawPhone);
     const isDevMode = this.configService.get<boolean>('app.otp.devMode', true);
     const expiryMinutes = this.configService.get<number>('app.otp.expiryMinutes', 10);
 
-    const recentCount = await this.prisma.otpLog.count({
-      where: {
-        phone,
-        purpose: OtpPurpose.VERIFY_PHONE,
-        createdAt: { gt: new Date(Date.now() - 60 * 60 * 1000) },
-      },
-    });
-    if (recentCount >= this.SMS_RATE_LIMIT) {
-      throw new HttpException(
-        'Too many OTP requests. Please wait before requesting again.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    await this.rateLimit.assertOtpSendAllowed('kitchen', phone, ip);
 
     const reviewerOtp = getReviewerOtp(phone, this.configService.get<string>('app.otp.reviewerPhones'));
     const otp = reviewerOtp ?? (isDevMode ? '123456' : this.generateOtp(6));
@@ -100,8 +90,10 @@ export class KitchenAuthService {
   }
 
   /** Verifies the OTP, creating the partner account on first use. */
-  async verifyOtp(rawPhone: string, otp: string) {
+  async verifyOtp(rawPhone: string, otp: string, ip = 'unknown') {
     const phone = normalizePhone(rawPhone);
+    const maxAttempts = this.configService.get<number>('app.otp.maxAttempts', 5);
+    await this.rateLimit.assertOtpVerifyAllowed('kitchen', phone, ip, maxAttempts);
     const otpLog = await this.prisma.otpLog.findFirst({
       where: {
         phone,
@@ -116,8 +108,12 @@ export class KitchenAuthService {
       throw new BadRequestException('OTP expired or not found. Please request a new OTP.');
     }
     if (!(await bcrypt.compare(otp, otpLog.otp))) {
-      throw new UnauthorizedException('Invalid OTP. Please try again.');
+      const left = await this.rateLimit.recordOtpFailure('kitchen', phone, ip, maxAttempts);
+      throw new UnauthorizedException(
+        left > 0 ? `Invalid OTP. ${left} attempt(s) remaining.` : 'Invalid OTP. Too many attempts - please try again in 15 minutes.',
+      );
     }
+    await this.rateLimit.clearOtpFailures('kitchen', phone);
 
     await this.prisma.otpLog.update({ where: { id: otpLog.id }, data: { isUsed: true } });
 
@@ -153,24 +149,12 @@ export class KitchenAuthService {
   // needs no prior session.
   // ──────────────────────────────────────────────────────────────────────────
 
-  async requestAccountDeletion(rawPhone: string) {
+  async requestAccountDeletion(rawPhone: string, ip = 'unknown') {
     const phone = normalizePhone(rawPhone);
     const isDevMode = this.configService.get<boolean>('app.otp.devMode', true);
     const expiryMinutes = this.configService.get<number>('app.otp.expiryMinutes', 10);
 
-    const recentCount = await this.prisma.otpLog.count({
-      where: {
-        phone,
-        purpose: OtpPurpose.ACCOUNT_DELETION,
-        createdAt: { gt: new Date(Date.now() - 60 * 60 * 1000) },
-      },
-    });
-    if (recentCount >= this.SMS_RATE_LIMIT) {
-      throw new HttpException(
-        'Too many requests. Please wait before trying again.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    await this.rateLimit.assertOtpSendAllowed('kitchen-del', phone, ip);
 
     const reviewerOtp = getReviewerOtp(phone, this.configService.get<string>('app.otp.reviewerPhones'));
     const otp = reviewerOtp ?? (isDevMode ? '123456' : this.generateOtp(6));
@@ -198,8 +182,10 @@ export class KitchenAuthService {
     };
   }
 
-  async confirmAccountDeletion(rawPhone: string, otp: string): Promise<{ message: string }> {
+  async confirmAccountDeletion(rawPhone: string, otp: string, ip = 'unknown'): Promise<{ message: string }> {
     const phone = normalizePhone(rawPhone);
+    const maxAttempts = this.configService.get<number>('app.otp.maxAttempts', 5);
+    await this.rateLimit.assertOtpVerifyAllowed('kitchen-del', phone, ip, maxAttempts);
     const otpLog = await this.prisma.otpLog.findFirst({
       where: { phone, purpose: OtpPurpose.ACCOUNT_DELETION, isUsed: false, expiresAt: { gt: new Date() } },
       orderBy: { createdAt: 'desc' },
@@ -208,8 +194,10 @@ export class KitchenAuthService {
       throw new BadRequestException('Code expired or not found. Please request a new one.');
     }
     if (!(await bcrypt.compare(otp, otpLog.otp))) {
-      throw new UnauthorizedException('Invalid code. Please try again.');
+      const left = await this.rateLimit.recordOtpFailure('kitchen-del', phone, ip, maxAttempts);
+      throw new UnauthorizedException(left > 0 ? `Invalid code. ${left} attempt(s) remaining.` : 'Invalid code. Too many attempts - please try again later.');
     }
+    await this.rateLimit.clearOtpFailures('kitchen-del', phone);
 
     await this.prisma.otpLog.update({ where: { id: otpLog.id }, data: { isUsed: true } });
 

@@ -9,11 +9,14 @@ export default registerAs('app', () => ({
   allowedOrigins: (process.env.ALLOWED_ORIGINS || '').split(',').filter(Boolean),
   /** V0 ops-tool auth for kitchen-approval endpoints — see AdminSecretGuard. */
   adminSecret: process.env.ADMIN_SECRET,
+  /** Online payments / wallet money-in. Off until a real gateway verifies payments server-side. */
+  paymentsEnabled: process.env.PAYMENTS_ENABLED === 'true',
   otp: {
     expiryMinutes: parseInt(process.env.OTP_EXPIRY_MINUTES, 10) || 10,
     maxAttempts: parseInt(process.env.OTP_MAX_ATTEMPTS, 10) || 5,
     length: parseInt(process.env.OTP_LENGTH, 10) || 6,
-    devMode: process.env.OTP_DEV_MODE === 'true',
+    /** Fixed 123456 OTP. Off unless explicitly true, and never honoured when NODE_ENV=production. */
+    devMode: process.env.OTP_DEV_MODE === 'true' && process.env.NODE_ENV !== 'production',
     /** Fixed-OTP numbers for app-store reviewers — see common/utils/reviewer-phones.ts. */
     reviewerPhones: process.env.REVIEWER_TEST_PHONES,
   },

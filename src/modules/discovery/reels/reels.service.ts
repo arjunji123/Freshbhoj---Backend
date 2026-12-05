@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { ratingOrNull } from '../../../common/utils/rating';
 import { Prisma, ReelCampaignStatus, ReelStatus } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { Paginated, paginate, toSkip } from '../../../common/dto/pagination.dto';
@@ -252,7 +253,7 @@ export class ReelsService {
       },
       isLiked: engagement.liked.has(reel.id),
       isSaved: engagement.saved.has(reel.id),
-      kitchen: reel.kitchen,
+      kitchen: { ...reel.kitchen, rating: ratingOrNull(reel.kitchen.rating) },
       /** Present when the reel is shoppable — renders the in-feed Add to cart CTA. */
       meal: reel.meal
         ? {

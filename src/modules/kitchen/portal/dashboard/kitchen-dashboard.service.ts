@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { ratingOrNull } from '../../../../common/utils/rating';
 import { OrderStatus } from '@prisma/client';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { ACTIVE_STATUSES } from '../../../customer/orders/orders.constants';
@@ -70,7 +71,7 @@ export class KitchenDashboardService {
       allTime: {
         orderCount: allTimeAgg._count._all,
         revenue: allTimeAgg._sum.totalAmount ?? 0,
-        rating: kitchen.rating,
+        rating: ratingOrNull(kitchen.rating),
         ratingCount: kitchen.ratingCount,
         followerCount: kitchen.followerCount,
         activeMealCount,

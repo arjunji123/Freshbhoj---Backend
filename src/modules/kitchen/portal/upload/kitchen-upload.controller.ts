@@ -79,6 +79,10 @@ export class KitchenUploadController {
     if (!file) throw new BadRequestException('A file is required');
 
     const url = await this.uploadService.uploadForKitchen(file, account.id, dto.purpose);
-    return { message: 'File uploaded', data: { url } };
+    // Private documents are not world-readable: `url` is the stable reference to
+    // send back to the save endpoints; `previewUrl` is a 15-minute signed link to display it.
+    const isPrivate = this.uploadService.isPrivatePurpose(dto.purpose);
+    const previewUrl = isPrivate ? await this.uploadService.getSignedReadUrl(url) : url;
+    return { message: 'File uploaded', data: { url, previewUrl, isPrivate } };
   }
 }

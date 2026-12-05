@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
+import { UploadService } from '../../../upload/upload.service';
 import {
   FssaiAssistanceStatus,
   KitchenAccountStatus,
@@ -25,7 +26,10 @@ import {
 export class OnboardingService {
   private readonly logger = new Logger(OnboardingService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly upload: UploadService,
+  ) {}
 
   // ──────────────────────────────────────────────────────────────────────────
   // STATUS — one call the partner app polls to know what to render
@@ -92,14 +96,14 @@ export class OnboardingService {
       canSubmit: pending.length === 0 && account.status === KitchenAccountStatus.ONBOARDING,
       pending,
       rejectionReason: account.rejectionReason,
-      documents: account.documents.map((d) => ({
+      documents: await Promise.all(account.documents.map(async (d) => ({
         id: d.id,
         type: d.type,
         number: d.number,
-        fileUrl: d.fileUrl,
+        fileUrl: (await this.upload.getSignedReadUrl(d.fileUrl)) ?? '',
         status: d.status,
         remarks: d.remarks,
-      })),
+      }))),
       bankAccount: account.bankAccount
         ? {
             accountHolderName: account.bankAccount.accountHolderName,
@@ -216,8 +220,8 @@ export class OnboardingService {
     await this.prisma.kitchenDocument.upsert({
       where: { accountId_type: { accountId, type: dto.type } },
       // Re-uploading after a rejection resets the review state.
-      update: { number: dto.number, fileUrl: dto.fileUrl, status: 'PENDING', remarks: null },
-      create: { accountId, type: dto.type, number: dto.number, fileUrl: dto.fileUrl },
+      update: { number: dto.number, fileUrl: this.upload.normalizeStoredUrl(dto.fileUrl), status: 'PENDING', remarks: null },
+      create: { accountId, type: dto.type, number: dto.number, fileUrl: this.upload.normalizeStoredUrl(dto.fileUrl) },
     });
 
     // Mirror the FSSAI number onto the kitchen — it is a public trust signal.

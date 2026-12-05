@@ -5,7 +5,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { paginate, toSkip } from '../../../../common/dto/pagination.dto';
 
 /** Placeholder flat commission rate — no real rate-card/tiering exists yet. */
-const PLATFORM_COMMISSION_PERCENT = 10;
+export const PLATFORM_COMMISSION_PERCENT = 10;
 
 /** Caps how far back "Recent Transactions" reaches into each source before merging. */
 const TRANSACTION_SOURCE_CAP = 200;

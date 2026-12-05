@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { ratingOrNull } from '../../../common/utils/rating';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { Paginated, paginate, toSkip } from '../../../common/dto/pagination.dto';
@@ -17,6 +18,8 @@ const KITCHEN_CARD_SELECT = Prisma.validator<Prisma.KitchenSelect>()({
   rating: true,
   ratingCount: true,
   followerCount: true,
+  specialities: true,
+  kitchenType: true,
   locality: true,
   city: true,
   prepTimeMins: true,
@@ -338,9 +341,11 @@ export class KitchensService {
       logoUrl: kitchen.logoUrl,
       coverImage: kitchen.coverImage,
       isVerified: kitchen.isVerified,
-      rating: kitchen.rating,
+      rating: ratingOrNull(kitchen.rating),
       ratingCount: kitchen.ratingCount,
       followerCount: kitchen.followerCount,
+      specialities: kitchen.specialities ?? [],
+      kitchenType: kitchen.kitchenType ?? null,
       locality: kitchen.locality,
       city: kitchen.city,
       prepTimeMins: kitchen.prepTimeMins,

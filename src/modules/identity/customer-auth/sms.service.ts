@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Twilio } from 'twilio';
 
@@ -35,7 +35,7 @@ export class SmsService {
 
     if (!this.client) {
       this.logger.error(`Cannot send OTP to ${phone} - Twilio client is not initialized Check ENV variables.`);
-      throw new Error('SMS service is not properly configured.');
+      throw new ServiceUnavailableException('We could not send the OTP right now. Please try again in a few minutes.');
     }
 
     try {
@@ -48,7 +48,8 @@ export class SmsService {
       this.logger.log(`OTP sent successfully to ${phone}`);
     } catch (error) {
       this.logger.error(`Failed to send OTP to ${phone}:`, error.message);
-      throw error;
+      // Never surface provider (Twilio) error text to the client.
+      throw new ServiceUnavailableException('We could not send the OTP right now. Please try again in a few minutes.');
     }
   }
 }

@@ -1,4 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { assertPaymentsEnabled } from '../../../../common/utils/payments';
+import { UploadService } from '../../../../upload/upload.service';
 import { FssaiAssistanceDocumentType, FssaiAssistanceRequest, FssaiAssistanceStatus, NotificationCategory } from '@prisma/client';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -20,6 +22,7 @@ export class FssaiAssistanceService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
+    private readonly upload: UploadService,
   ) {}
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -46,8 +49,8 @@ export class FssaiAssistanceService {
     const request = await this.requireActiveRequest(accountId);
     await this.prisma.fssaiAssistanceDocument.upsert({
       where: { requestId_type: { requestId: request.id, type: dto.type } },
-      update: { fileUrl: dto.fileUrl, status: 'PENDING', remarks: null },
-      create: { requestId: request.id, type: dto.type, fileUrl: dto.fileUrl },
+      update: { fileUrl: this.upload.normalizeStoredUrl(dto.fileUrl), status: 'PENDING', remarks: null },
+      create: { requestId: request.id, type: dto.type, fileUrl: this.upload.normalizeStoredUrl(dto.fileUrl) },
     });
     return this.getStatus(accountId);
   }
@@ -58,6 +61,7 @@ export class FssaiAssistanceService {
    * if payment succeeded.
    */
   async confirmPayment(accountId: string) {
+    assertPaymentsEnabled('Paying the FSSAI assistance fee');
     const request = await this.requireActiveRequest(accountId);
     const documents = await this.prisma.fssaiAssistanceDocument.findMany({
       where: { requestId: request.id },
@@ -141,14 +145,14 @@ export class FssaiAssistanceService {
       },
     });
 
-    return requests.map((r) => ({
+    return Promise.all(requests.map(async (r) => ({
       id: r.id,
       status: r.status,
       submittedAt: r.submittedAt,
       account: { id: r.account.id, phone: r.account.phone, ownerName: r.account.ownerName },
       kitchen: r.account.kitchen ? { id: r.account.kitchen.id, name: r.account.kitchen.name } : null,
-      documents: r.documents.map((d) => this.serializeDocument(d)),
-    }));
+      documents: await Promise.all(r.documents.map((d) => this.serializeDocument(d))),
+    })));
   }
 
   async adminFile(id: string) {
@@ -231,15 +235,15 @@ export class FssaiAssistanceService {
     return request;
   }
 
-  private serializeDocument(d: { id: string; type: FssaiAssistanceDocumentType; fileUrl: string; status: string; remarks: string | null }) {
-    return { id: d.id, type: d.type, fileUrl: d.fileUrl, status: d.status, remarks: d.remarks };
+  private async serializeDocument(d: { id: string; type: FssaiAssistanceDocumentType; fileUrl: string; status: string; remarks: string | null }) {
+    return { id: d.id, type: d.type, fileUrl: (await this.upload.getSignedReadUrl(d.fileUrl)) ?? '', status: d.status, remarks: d.remarks };
   }
 
-  private serialize(
+  private async serialize(
     request: (FssaiAssistanceRequest & { documents: { id: string; type: FssaiAssistanceDocumentType; fileUrl: string; status: string; remarks: string | null }[] }) | null,
   ) {
     if (!request) return { request: null, documents: [] };
     const { documents, accountId: _accountId, ...rest } = request;
-    return { request: rest, documents: documents.map((d) => this.serializeDocument(d)) };
+    return { request: rest, documents: await Promise.all(documents.map((d) => this.serializeDocument(d))) };
   }
 }

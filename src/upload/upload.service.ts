@@ -4,6 +4,11 @@ import * as admin from 'firebase-admin';
 import { v4 as uuidv4 } from 'uuid';
 import * as path from 'path';
 
+/** Upload purposes (KitchenUploadPurpose) holding KYC / licence documents. */
+const PRIVATE_PURPOSES = new Set(['DOCUMENT', 'FSSAI_ASSISTANCE_DOCUMENT']);
+/** Storage folders those purposes land in - see uploadForKitchen. */
+const PRIVATE_KEY_PATTERN = /^kitchens\/[^/]+\/(document|fssai-assistance-document)\//;
+
 @Injectable()
 export class UploadService {
   private readonly logger = new Logger(UploadService.name);
@@ -55,7 +60,50 @@ export class UploadService {
     const folder = purpose.toLowerCase().replace(/_/g, '-');
     const key = `kitchens/${accountId}/${folder}/${uuidv4()}${ext}`;
 
-    return this.uploadFile(file.buffer, key, file.mimetype);
+    // Identity / licence documents are private: never makePublic, read via signed URL.
+    return this.uploadFile(file.buffer, key, file.mimetype, PRIVATE_PURPOSES.has(purpose));
+  }
+
+  /** True for upload purposes whose files must never be publicly readable. */
+  isPrivatePurpose(purpose: string): boolean {
+    return PRIVATE_PURPOSES.has(purpose);
+  }
+
+  /**
+   * Strips any query string (e.g. an expired signed URL the client echoed back)
+   * so the DB only ever stores the stable object URL.
+   */
+  normalizeStoredUrl(url: string): string {
+    try {
+      const u = new URL(url);
+      u.search = '';
+      u.hash = '';
+      return u.toString();
+    } catch {
+      return url;
+    }
+  }
+
+  /**
+   * Short-lived signed read URL for a private document. Returns the URL unchanged
+   * when it is not one of ours / storage is not configured, and never throws.
+   */
+  async getSignedReadUrl(url: string | null | undefined, ttlSeconds = 15 * 60): Promise<string | null> {
+    if (!url) return null;
+    if (!this.configured) return url;
+    const key = this.extractKeyFromUrl(this.normalizeStoredUrl(url));
+    if (!key || !PRIVATE_KEY_PATTERN.test(key)) return url;
+    try {
+      const [signed] = await admin
+        .storage()
+        .bucket()
+        .file(key)
+        .getSignedUrl({ version: 'v4', action: 'read', expires: Date.now() + ttlSeconds * 1000 });
+      return signed;
+    } catch (error) {
+      this.logger.error(`Failed to sign ${key}: ${error.message}`);
+      return null;
+    }
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -66,6 +114,7 @@ export class UploadService {
     buffer: Buffer,
     key: string,
     contentType: string,
+    isPrivate = false,
   ): Promise<string> {
     // Dev mode / missing Firebase credentials: skip the real upload, return a
     // placeholder so the rest of the app keeps working end-to-end locally.
@@ -85,9 +134,9 @@ export class UploadService {
 
       await file.save(buffer, {
         contentType,
-        metadata: { cacheControl: 'public, max-age=31536000' }, // 1 year
+        metadata: { cacheControl: isPrivate ? 'private, max-age=0' : 'public, max-age=31536000' },
       });
-      await file.makePublic();
+      if (!isPrivate) await file.makePublic();
 
       const url = this.cdnUrl ? `${this.cdnUrl}/${key}` : `https://storage.googleapis.com/${this.bucketName}/${key}`;
 

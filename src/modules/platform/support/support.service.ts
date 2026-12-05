@@ -1,35 +1,42 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
-import { SUPPORT_WHATSAPP } from '../../customer/orders/orders.constants';
+import { getSupportWhatsapp } from '../../customer/orders/orders.constants';
+import { buildDefaultFaqs } from '../config/config.constants';
 import { FaqQueryDto, UpdateNotificationPreferencesDto } from './dto/support.dto';
 
 @Injectable()
 export class SupportService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Contact options for the Help screen. */
+  /** Contact options for the Help screen. Values come from env; nothing is hard-coded or faked. */
   getContactChannels() {
-    const whatsappNumber = process.env.SUPPORT_WHATSAPP ?? SUPPORT_WHATSAPP;
+    const whatsappNumber = getSupportWhatsapp();
+    const phone = process.env.SUPPORT_PHONE || whatsappNumber;
     return {
-      whatsapp: {
-        number: whatsappNumber,
-        // Deep link the Help screen opens directly.
-        url: `https://wa.me/${whatsappNumber.replace(/\D/g, '')}?text=${encodeURIComponent(
-          'Hi FreshBhoj, I need help with my order',
-        )}`,
-      },
-      email: process.env.SUPPORT_EMAIL ?? 'support@freshbhoj.com',
-      phone: process.env.SUPPORT_PHONE ?? whatsappNumber,
-      hours: 'Every day, 8:00 AM – 11:00 PM IST',
+      whatsapp: whatsappNumber
+        ? {
+            number: whatsappNumber,
+            // Deep link the Help screen opens directly.
+            url: `https://wa.me/${whatsappNumber.replace(/\D/g, '')}?text=${encodeURIComponent(
+              'Hi FreshBhoj, I need help with my order',
+            )}`,
+          }
+        : null,
+      email: process.env.SUPPORT_EMAIL || 'support@freshbhoj.com',
+      phone,
+      hours: process.env.SUPPORT_HOURS || 'Every day, 8:00 AM – 11:00 PM IST',
     };
   }
 
   async getFaqs(query: FaqQueryDto) {
-    return this.prisma.faqItem.findMany({
+    const rows = await this.prisma.faqItem.findMany({
       where: { isActive: true, ...(query.category && { category: query.category }) },
       orderBy: [{ category: 'asc' }, { sortOrder: 'asc' }],
       select: { id: true, category: true, question: true, answer: true },
     });
+    if (rows.length) return rows;
+    // Empty table (fresh database): serve truthful built-in answers instead of an empty Help screen.
+    return buildDefaultFaqs().filter((f) => !query.category || f.category === query.category);
   }
 
   /** Preferences row is created lazily on first read. */

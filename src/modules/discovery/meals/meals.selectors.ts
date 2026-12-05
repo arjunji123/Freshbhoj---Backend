@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { ratingOrNull } from '../../../common/utils/rating';
 import { isKitchenOpenNow } from '../../../common/utils/kitchen';
 
 /**
@@ -150,7 +151,7 @@ export function toMealCard(meal: MealCardRow, favouriteMealIds: Set<string> = ne
       carbsG: meal.carbsG,
       fatG: meal.fatG,
     },
-    rating: meal.rating,
+    rating: ratingOrNull(meal.rating),
     ratingCount: meal.ratingCount,
     prepTimeMins: meal.prepTimeMins,
     isBestseller: meal.isBestseller,
@@ -164,7 +165,7 @@ export function toMealCard(meal: MealCardRow, favouriteMealIds: Set<string> = ne
       name: meal.kitchen.name,
       slug: meal.kitchen.slug,
       isVerified: meal.kitchen.isVerified,
-      rating: meal.kitchen.rating,
+      rating: ratingOrNull(meal.kitchen.rating),
       locality: meal.kitchen.locality,
       isOpenNow: kitchenOpen,
     },

@@ -1988,3 +1988,14 @@ model UpiId {
   @@index([userId, isDefault])
   @@map("upi_ids")
 }
+
+/// Serverless-safe fixed-window counters (OTP send/verify limits, AI draft limits...).
+/// Replaces the no-op Redis stub; works on Vercel with nothing but Postgres.
+model RateLimitBucket {
+  key       String   @id
+  count     Int      @default(0)
+  expiresAt DateTime
+
+  @@index([expiresAt])
+  @@map("rate_limit_buckets")
+}

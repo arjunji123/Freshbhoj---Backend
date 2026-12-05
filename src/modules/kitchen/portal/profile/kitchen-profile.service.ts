@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { ratingOrNull } from '../../../../common/utils/rating';
 import { Kitchen } from '@prisma/client';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { SetAcceptingOrdersDto, UpdateKitchenProfileDto } from './dto/kitchen-profile.dto';
@@ -89,7 +90,7 @@ export class KitchenProfileService {
       coverImage: kitchen.coverImage,
       status: kitchen.status,
       isVerified: kitchen.isVerified,
-      rating: kitchen.rating,
+      rating: ratingOrNull(kitchen.rating),
       ratingCount: kitchen.ratingCount,
       followerCount: kitchen.followerCount,
       addressLine: kitchen.addressLine,

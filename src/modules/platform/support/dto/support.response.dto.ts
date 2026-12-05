@@ -1,25 +1,25 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class WhatsAppChannelDto {
-  @ApiProperty({ example: '+919876543210' })
+  @ApiProperty({ example: '+91XXXXXXXXXX' })
   number: string;
 
   @ApiProperty({
-    example: 'https://wa.me/919876543210?text=Hi%20FreshBhoj',
+    example: 'https://wa.me/91XXXXXXXXXX?text=Hi%20FreshBhoj',
     description: 'Deep link the Help screen opens directly',
   })
   url: string;
 }
 
 export class SupportContactDto {
-  @ApiProperty({ type: WhatsAppChannelDto })
-  whatsapp: WhatsAppChannelDto;
+  @ApiProperty({ type: WhatsAppChannelDto, nullable: true, description: 'null when SUPPORT_WHATSAPP is not configured - hide the button' })
+  whatsapp: WhatsAppChannelDto | null;
 
   @ApiProperty({ example: 'support@freshbhoj.com' })
   email: string;
 
-  @ApiProperty({ example: '+919876543210' })
-  phone: string;
+  @ApiProperty({ example: '+91XXXXXXXXXX', nullable: true })
+  phone: string | null;
 
   @ApiProperty({ example: 'Every day, 8:00 AM – 11:00 PM IST' })
   hours: string;

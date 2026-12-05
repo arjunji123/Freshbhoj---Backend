@@ -75,8 +75,8 @@ step(5, 'Home feed (single aggregated call)');
 {
   const r = await call('GET', '/home/feed');
   const d = r.data;
-  expect(r.status === 200 && d.featuredKitchens.length > 0 && d.recommendedMeals.length > 0,
-    `"${d?.greeting}" · slot=${d?.currentSlot} · ${d?.goalTags.length} goals · ${d?.categories.length} categories · ${d?.featuredKitchens.length} kitchens · ${d?.recommendedMeals.length} meals · ${d?.trendingReels.length} reels`);
+  expect(r.status === 200 && d.categories.length > 0 && Array.isArray(d.trendingReels),
+    `"${d?.greeting}" · slot=${d?.currentSlot} · ${d?.goalTags.length} goals · ${d?.categories.length} categories · ${d?.trendingReels.length} reels`);
 }
 
 step(6, 'Filter: HIGH_PROTEIN sorted by protein desc');

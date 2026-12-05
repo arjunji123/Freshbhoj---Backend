@@ -42,13 +42,18 @@ signed-out, but personalise (favourites, likes, follows) when a token is present
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | POST | `/auth/account-type` | public | Which OTP flow a phone belongs to (`CUSTOMER` or `KITCHEN`). |
-| POST | `/auth/otp/send` | public | Send a 6-digit OTP. Rate limited to 5/hour per number. |
+| POST | `/auth/otp/send` | public | Send a 6-digit OTP. Limits: 5/hour per number, 60/hour per IP (429 + `retryAfterSeconds`). |
 | POST | `/auth/otp/verify` | public | Verify OTP → `{ isNewUser, user, tokens }`. Creates the user on first login. |
 | POST | `/auth/token/refresh` | public | Rotate the refresh token → new pair. |
 | POST | `/auth/logout` | ✅ | Revoke refresh tokens. |
 | GET | `/auth/me` | ✅ | Current user. |
 
-With `OTP_DEV_MODE=true` the OTP is always `123456` and is echoed back as `devOtp`.
+With `OTP_DEV_MODE=true` (local only, ignored when `NODE_ENV=production`) the OTP is always `123456` and is echoed back as `devOtp`.
+`REVIEWER_TEST_PHONES` numbers always get their fixed OTP. In production no other number can use `123456`.
+
+**OTP brute-force protection** (customer `/auth/*` and partner `/partner/auth/*`, including account deletion):
+5 wrong codes per phone lock that phone for 15 minutes (`429`, body has `code: "RATE_LIMITED"` and `retryAfterSeconds`), even for the correct code;
+100 wrong codes per IP per 15 minutes. Counters live in Postgres (`rate_limit_buckets`), so they work on serverless.
 
 ## Profile — `/customer/profile`
 
@@ -74,7 +79,7 @@ With `OTP_DEV_MODE=true` the OTP is always `123456` and is echoed back as `devOt
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| GET | `/home/feed` | public* | Greeting, current meal slot, goal chips, categories, featured kitchens, recommended meals, trending reels, active orders — one round-trip for everything above the meal feed. |
+| GET | `/home/feed` | public* | `{ greeting, currentSlot, goalTags, categories, trendingReels, activeOrders }`. Kitchens and meals come from `GET /kitchens` and `GET /meals`. |
 | GET | `/home/search-suggestions` | public | Trending searches + popular kitchens for the empty Search screen. |
 
 ## Meals — `/meals`
@@ -90,6 +95,8 @@ With `OTP_DEV_MODE=true` the OTP is always `123456` and is echoed back as `devOt
 | POST | `/meals/:id/favorite` | ✅ | Toggle favourite. |
 
 `sortBy`: `recommended` · `rating` · `price_low` · `price_high` · `calories_low` · `protein_high` · `prep_time_low` · `newest`
+
+**Ratings:** every `rating` (kitchen, meal, reel kitchen, order kitchen, dashboard, review summary `average`) is `null` until there is at least one review. Render `null` as "New", never `0.0`.
 
 `openOnly=true` filters before pagination, so pages stay full and `meta.total` counts only orderable meals (same for `GET /kitchens`).
 
@@ -143,7 +150,7 @@ next most recent, so a user is never left without one.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| POST | `/customer/orders` | ✅ | Place from the cart. Re-prices server-side. COD → `PLACED`; everything else → `PENDING_PAYMENT`. |
+| POST | `/customer/orders` | ✅ | Place from the cart. Re-prices server-side. COD → `PLACED`; everything else → `PENDING_PAYMENT`. While `PAYMENTS_ENABLED` is not `true` the default `paymentMethod` is `COD` and `UPI`/`CARD`/`WALLET` return `400 { code: "PAYMENTS_DISABLED" }`. |
 | GET | `/customer/orders?status=&page=&limit=` | ✅ | History, newest first. |
 | GET | `/customer/orders/active` | ✅ | Orders in flight. |
 | GET | `/customer/orders/:id` | ✅ | Full detail with items, bill and address snapshot. |
@@ -189,7 +196,7 @@ and the meal, so every card can show a rating without an aggregate query.
 
 ## Support — `/support`
 
-`GET /support/contact` (public) · `GET /support/faqs?category=` (public) ·
+`GET /support/contact` (public; `whatsapp` is `null` when `SUPPORT_WHATSAPP` is unset) · `GET /support/faqs?category=` (public; built-in answers when the table is empty) ·
 `GET|PATCH /support/notification-preferences` · `GET /support/profile-stats`
 
 ## Legal — `/legal`
@@ -221,6 +228,94 @@ remember to "send" one. The only stored state is `User.notificationsReadAt`.
 | Referral | `GET /referral/me` (`code`, `coinsBalance`, `invitesCount`, `hasRedeemed`, `referrerBonusCoins`, `refereeBonusCoins`) · `POST /referral/redeem` |
 | Stories | `GET /stories?city=` · `GET /stories/kitchens/:id` · `POST /stories/:id/seen|like|share` |
 
+
+## Public config & quote (no auth)
+
+Everything the apps and website used to hard-code. All values are what the server actually applies.
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/config` | One call with every block below, plus `categories`, `cuisines`, `faqs`. Each block fails independently to `[]`. |
+| GET | `/config/support` | `{ whatsapp: {number,url} \| null, email, phone \| null, hours }` from `SUPPORT_WHATSAPP`/`SUPPORT_PHONE`/`SUPPORT_EMAIL`/`SUPPORT_HOURS` |
+| GET | `/config/pricing` | `{ currency, deliveryFeeRs, freeDeliveryAboveRs, taxRatePercent, minOrderValueRs, coins:{minOrderValueRs,maxRedeemablePerOrder,coinValueRs}, partnerCommissionPercent, paymentsEnabled, paymentMethods:[{value,label,available}] }` |
+| GET | `/config/filters` | `{ goalTags, foodTypes, slots, mealSortOptions, kitchenSortOptions }` (`value`/`label` pairs matching the `sortBy`, `foodTypes`, `slots` query params) |
+| GET | `/config/onboarding-slides` | `{ customer:[{id,title,body,icon}], partner:[…] }` |
+| GET | `/config/plans` | `{ partnerPremium:{purchasable,tiers:[{tier,priceRs,isMostPopular,features}]}, customerSubscription:{billingCycles,mealsPerDayOptions,deliveryDays,defaultPricePerMealRs} }` |
+| GET | `/config/cities` | `[{ city, state, areas:[{locality,pincode}] }]` from active serviceable areas |
+| GET | `/config/categories`, `/config/faqs?category=` | Same data as `/catalog/categories`, `/support/faqs` |
+
+**`POST /cart/quote`** (public, nothing saved). Body `{ kitchenId?, items:[{ mealId, quantity?, customizationIds? }], couponCode? }` (1-30 items).
+Returns exactly what the cart/order would charge (same `buildPriceBreakdown`), minus coins (sign-in only):
+
+```json
+{ "kitchen": { "id","name","slug","logoUrl","isVerified","rating": null,"prepTimeMins","isOpenNow" },
+  "items": [{ "mealId","name","image","foodType","quantity","unitPrice","lineTotal","isAvailable","customizations":[] }],
+  "itemCount": 2,
+  "coupon": { "code": null, "title": null, "discount": 0, "invalidReason": null },
+  "pricing": { "itemsTotal","deliveryFee","taxes","couponDiscount","coinDiscount","discount","totalAmount",
+               "freeDeliveryApplied","amountToFreeDelivery","minOrderValue","freeDeliveryAbove","taxRatePercent" },
+  "checkout": { "canCheckout": true, "blockers": [] },
+  "paymentsEnabled": false }
+```
+Errors: `404` unknown/removed meal, `400 CART_KITCHEN_CONFLICT` for items from two kitchens, `400` for an invalid add-on or body.
+
+`GET /kitchens` (public) returns only `ACTIVE` (approved) kitchens: `{ id, slug, name, tagline, logoUrl, coverImage, isVerified, rating|null, ratingCount, followerCount, specialities[], kitchenType, locality, city, prepTimeMins, openingHours, isOpenNow, signatureDish|null }` - use it for the website "Near you" rail (`?city=&locality=&sortBy=`).
+
+## Payments gate
+
+`PAYMENTS_ENABLED` (default off). Until it is `true`, no client call can mark anything paid: `UPI`/`CARD`/`WALLET` orders and subscriptions,
+`POST /customer/orders/:id/confirm-payment`, `POST /customer/wallet/topup|withdraw`, `POST /partner/wallet/topup`, `POST /partner/premium/purchase`,
+`POST /partner/ads/campaigns` (and applying an ad suggestion), `POST /partner/fssai-assistance/confirm-payment`
+all return `400 { "code": "PAYMENTS_DISABLED", "message": "... is not available yet ..." }`. COD ordering is unaffected. Do not turn the flag on until a gateway verifies payments server-side.
+
+## Kitchen AI draft - `POST /partner/profile/ai-draft` (kitchen JWT)
+
+Alias: `POST /partner/kitchen/ai-draft`. Returns a draft and **never saves anything**. Uses Gemini; if the key is missing, the call fails or exceeds ~22s the response is a deterministic template draft (`source: "TEMPLATE"` + `notice`), never a 5xx.
+Typical latency with AI is 5-15s, show a loader. Limit: 10 drafts per kitchen per hour (`429`).
+
+Request (all optional except `kitchenName`):
+```json
+{ "kitchenName": "Annapurna Kitchen", "cuisine": "North Indian home style", "kitchenType": "HOME_KITCHEN",
+  "city": "Jaipur", "area": "Malviya Nagar", "notes": "pure veg, Jain options", "language": "en", "includeMenu": true }
+```
+`language`: `en` (default) | `hi` | `hinglish`.
+
+Response `data`:
+```json
+{
+  "source": "AI",                       // or "TEMPLATE"
+  "notice": null,                       // set when falling back
+  "profile": {                          // send unchanged: PATCH /partner/kitchen (UpdateKitchenProfileDto)
+    "tagline": "...", "description": "...",
+    "cuisineSlugs": ["thali"],          // only slugs that exist in the cuisines table
+    "specialities": ["North Indian", "Home-style"],
+    "prepTimeMins": 30, "opensAt": "08:00", "closesAt": "22:30"
+  },
+  "operatingHours": [                   // 7 items; each (minus dayOfWeek) is a valid body for PUT /partner/operating-hours/:dayOfWeek
+    { "dayOfWeek": "MONDAY", "isClosed": false, "session1Start": "11:00", "session1End": "15:00", "session2Start": "18:30", "session2End": "22:30" }
+  ],
+  "suggestions": { "minimumOrderRs": 149, "deliveryRadiusKm": 4, "platformMinimumOrderRs": 99 },   // informational only
+  "menu": [                             // 6-8 items (empty when includeMenu=false)
+    { "meal": {                         // POST /partner/menu body once images + calories + proteinG are added
+        "name": "Dal Tadka Rice Bowl", "description": "...", "images": [], "price": 135, "foodType": "VEG",
+        "isJainAvailable": true, "categorySlug": "lunch", "cuisineSlug": "thali",
+        "slots": ["LUNCH","DINNER"], "prepTimeMins": 25, "isAvailable": false },
+      "priceRange": { "minRs": 110, "maxRs": 160 } }     // not part of the save body
+  ],
+  "menuNeedsBeforeSave": ["images", "calories", "proteinG"],   // get nutrition from POST /partner/menu/analyze
+  "disclaimer": "..."
+}
+```
+The draft never contains FSSAI numbers, addresses, phone numbers, ratings or awards (the prompt forbids them and the server strips anything that looks like one). `categorySlug`/`cuisineSlug` are omitted when the table has no matching row. The write DTOs are strict, so send `profile` and `menu[].meal` exactly as returned.
+
+## Private documents
+
+`POST /partner/upload` with `purpose=DOCUMENT` or `FSSAI_ASSISTANCE_DOCUMENT` stores the file **privately** (never made public). The response is `{ url, previewUrl, isPrivate }`: send `url` to the save endpoints, show `previewUrl` (a 15-minute signed link). Document `fileUrl`s returned by `GET /partner/onboarding/status` and the FSSAI assistance/admin endpoints are re-signed on every read.
+
+## Errors
+
+Unexpected server errors return `{ success:false, statusCode:500, message:"Internal server error" }` with no internals; details go to the server log only. Prisma unique/not-found/foreign-key errors map to `409`/`404`/`409`. OTP provider (SMS) failures return `503` with a generic message.
+
 ## Kitchen partner — `/partner/**` (kitchen JWT, `aud: kitchen`)
 
 Full request/response schemas live in Swagger (`/swagger`, tags "Kitchen · …"). Contract notes that are easy to get wrong:
@@ -241,7 +336,7 @@ npm install
 cp .env.example .env          # then fill in DATABASE_URL and the JWT secrets
 npx prisma migrate deploy     # or: npm run db:migrate  (dev)
 npm run db:seed               # 3 kitchens, 11 meals, 4 reels, 8 areas, coupons, FAQs
-npm run start:dev             # → http://localhost:3000/swagger
+npm run start:dev             # → http://localhost:3000/swagger (Swagger is off when NODE_ENV=production)
 ```
 
 If the database already has tables but no `_prisma_migrations` (created with

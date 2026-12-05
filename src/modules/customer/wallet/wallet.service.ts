@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { assertPaymentsEnabled } from '../../../common/utils/payments';
 import { CustomerWalletTransactionReason, CustomerWalletWithdrawal, CustomerWalletWithdrawalStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { getIstCalendarDate } from '../../../common/utils/kitchen';
@@ -105,6 +106,7 @@ export class CustomerWalletService {
   }
 
   async topUp(userId: string, amountRs: number) {
+    assertPaymentsEnabled('Adding money to your wallet');
     const { transaction } = await this.credit(userId, amountRs, 'TOPUP', { description: 'Money added to wallet' });
     return { wallet: await this.getSummary(userId), transaction };
   }
@@ -116,6 +118,7 @@ export class CustomerWalletService {
   // ──────────────────────────────────────────────────────────────────────────
 
   async requestWithdrawal(userId: string, amountRs: number, destination: Record<string, string>) {
+    assertPaymentsEnabled('Wallet withdrawal');
     const wallet = await this.getOrCreateWallet(userId);
     if (wallet.balanceRs < amountRs) {
       throw new BadRequestException('Insufficient wallet balance');
