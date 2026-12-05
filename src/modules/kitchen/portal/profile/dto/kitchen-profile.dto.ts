@@ -11,11 +11,20 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
+import { normalizeUsername, USERNAME_MAX, USERNAME_MIN } from '../../../../../common/utils/username';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 /** Partial update of the kitchen's own profile — every field optional. */
 export class UpdateKitchenProfileDto {
+  @ApiPropertyOptional({ example: 'annapurna.kitchen', description: 'Unique @handle; must not be taken.' })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? normalizeUsername(value) : value))
+  @IsString()
+  @MinLength(USERNAME_MIN)
+  @MaxLength(USERNAME_MAX)
+  username?: string;
+
   @ApiPropertyOptional({ example: 'Annapurna Kitchen' })
   @IsOptional()
   @IsString()

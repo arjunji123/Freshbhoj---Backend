@@ -50,6 +50,7 @@ export class StoriesService {
           select: {
             id: true,
             slug: true,
+            username: true,
             name: true,
             logoUrl: true,
             isVerified: true,
@@ -95,6 +96,7 @@ export class StoriesService {
           kitchen: {
             id: story.kitchen.id,
             slug: story.kitchen.slug,
+            username: story.kitchen.username,
             name: story.kitchen.name,
             logoUrl: story.kitchen.logoUrl,
             isVerified: story.kitchen.isVerified,

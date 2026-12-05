@@ -343,6 +343,8 @@ model ServiceableArea {
 model Kitchen {
   id          String        @id @default(uuid())
   slug        String        @unique
+  /// Unique lowercase @handle (letters, digits, `.`, `_`), shown under the name and under story circles.
+  username    String?       @unique
   name        String
   tagline     String?
   description String?

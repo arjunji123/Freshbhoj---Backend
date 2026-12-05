@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { KitchenAccount } from '@prisma/client';
 import { OnboardingService } from './onboarding.service';
@@ -56,6 +56,18 @@ export class OnboardingController {
       message: 'Owner details saved',
       data: await this.onboardingService.saveOwnerDetails(account.id, dto),
     };
+  }
+
+  @Get('username-available')
+  @ApiOperation({
+    summary: 'Check whether a kitchen @username is free',
+    description: 'Call (debounced) while the partner types. Returns the normalised username, availability and a reason when unavailable.',
+  })
+  async usernameAvailable(
+    @CurrentKitchenAccount() account: KitchenAccount,
+    @Query('username') username: string,
+  ) {
+    return { message: 'OK', data: await this.onboardingService.checkUsername(account.id, username) };
   }
 
   @Post('kitchen-details')

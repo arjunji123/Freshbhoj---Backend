@@ -14,9 +14,10 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { KitchenDocumentType, KitchenType } from '@prisma/client';
+import { normalizeUsername, USERNAME_MAX, USERNAME_MIN } from '../../../../common/utils/username';
 
 /** Step 1 — who is running this kitchen. */
 export class OwnerDetailsDto {
@@ -39,6 +40,17 @@ export class KitchenDetailsDto {
   @MinLength(3, { message: 'Kitchen name must be at least 3 characters' })
   @MaxLength(80)
   name: string;
+
+  @ApiPropertyOptional({
+    example: 'annapurna.kitchen',
+    description: 'Unique @handle, 3-30 chars: letters, numbers, dots, underscores. Required when the kitchen is first created.',
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? normalizeUsername(value) : value))
+  @IsString()
+  @MinLength(USERNAME_MIN, { message: `Username must be at least ${USERNAME_MIN} characters` })
+  @MaxLength(USERNAME_MAX, { message: `Username can be at most ${USERNAME_MAX} characters` })
+  username?: string;
 
   @ApiProperty({ enum: KitchenType, example: KitchenType.HOME_KITCHEN })
   @IsEnum(KitchenType, { message: 'Choose the kind of kitchen you operate' })

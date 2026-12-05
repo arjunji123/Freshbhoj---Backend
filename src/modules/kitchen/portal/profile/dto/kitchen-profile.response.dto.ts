@@ -13,6 +13,9 @@ export class KitchenProfileDto {
   @ApiProperty({ example: 'annapurna-kitchen' })
   slug: string;
 
+  @ApiPropertyOptional({ nullable: true, example: 'annapurna.kitchen' })
+  username: string | null;
+
   @ApiProperty({ example: 'Annapurna Kitchen' })
   name: string;
 

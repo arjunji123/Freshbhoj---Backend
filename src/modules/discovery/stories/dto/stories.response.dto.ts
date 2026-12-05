@@ -8,6 +8,9 @@ export class StoryKitchenDto {
   @ApiProperty({ example: 'annapurna-kitchen' })
   slug: string;
 
+  @ApiPropertyOptional({ nullable: true, example: 'annapurna.kitchen', description: 'Unique @handle shown under the story circle' })
+  username: string | null;
+
   @ApiProperty({ example: 'Annapurna Kitchen' })
   name: string;
 

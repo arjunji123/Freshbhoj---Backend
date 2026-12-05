@@ -10,6 +10,7 @@ import { KitchenQueryDto, KitchenSortBy } from './dto/kitchens.dto';
 const KITCHEN_CARD_SELECT = Prisma.validator<Prisma.KitchenSelect>()({
   id: true,
   slug: true,
+  username: true,
   name: true,
   tagline: true,
   logoUrl: true,
@@ -336,6 +337,7 @@ export class KitchensService {
     return {
       id: kitchen.id,
       slug: kitchen.slug,
+      username: kitchen.username,
       name: kitchen.name,
       tagline: kitchen.tagline,
       logoUrl: kitchen.logoUrl,

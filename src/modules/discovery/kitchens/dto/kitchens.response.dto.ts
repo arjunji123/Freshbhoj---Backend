@@ -30,6 +30,9 @@ export class KitchenCardDto {
   @ApiProperty({ example: 'annapurna-kitchen' })
   slug: string;
 
+  @ApiPropertyOptional({ nullable: true, example: 'annapurna.kitchen', description: 'Unique @handle' })
+  username: string | null;
+
   @ApiProperty({ example: 'Annapurna Kitchen' })
   name: string;
 

@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { usernameProblem } from '../../../../common/utils/username';
 import { ratingOrNull } from '../../../../common/utils/rating';
 import { Kitchen } from '@prisma/client';
 import { PrismaService } from '../../../../prisma/prisma.service';
@@ -37,9 +38,20 @@ export class KitchenProfileService {
       });
     }
 
+    if (dto.username !== undefined && dto.username !== kitchen.username) {
+      const problem = usernameProblem(dto.username);
+      if (problem) throw new BadRequestException(problem);
+      const taken = await this.prisma.kitchen.findFirst({
+        where: { username: dto.username, id: { not: kitchen.id } },
+        select: { id: true },
+      });
+      if (taken) throw new ConflictException('That username is already taken');
+    }
+
     const updated = await this.prisma.kitchen.update({
       where: { id: kitchen.id },
       data: {
+        ...(dto.username !== undefined && { username: dto.username }),
         ...(dto.name !== undefined && { name: dto.name }),
         ...(dto.tagline !== undefined && { tagline: dto.tagline }),
         ...(dto.description !== undefined && { description: dto.description }),
@@ -83,6 +95,7 @@ export class KitchenProfileService {
     return {
       id: kitchen.id,
       slug: kitchen.slug,
+      username: kitchen.username,
       name: kitchen.name,
       tagline: kitchen.tagline,
       description: kitchen.description,

@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
 import { UploadService } from '../../../upload/upload.service';
+import { normalizeUsername, usernameProblem } from '../../../common/utils/username';
 import {
   FssaiAssistanceStatus,
   KitchenAccountStatus,
@@ -43,6 +44,7 @@ export class OnboardingService {
           select: {
             id: true,
             name: true,
+            username: true,
             kitchenType: true,
             latitude: true,
             serviceRadiusKm: true,
@@ -115,6 +117,7 @@ export class OnboardingService {
           }
         : null,
       kitchenId: account.kitchen?.id ?? null,
+      kitchenUsername: account.kitchen?.username ?? null,
     };
   }
 
@@ -143,6 +146,19 @@ export class OnboardingService {
     return this.getStatus(accountId);
   }
 
+  /** Live "is this @handle free?" check used while the partner types. `accountId` excludes their own kitchen. */
+  async checkUsername(accountId: string, raw: string) {
+    const username = normalizeUsername(raw ?? '');
+    const problem = usernameProblem(username);
+    if (problem) return { username, available: false, reason: problem };
+    const owner = await this.prisma.kitchen.findFirst({
+      where: { username },
+      select: { accountId: true },
+    });
+    const available = !owner || owner.accountId === accountId;
+    return { username, available, reason: available ? null : 'That username is already taken' };
+  }
+
   async saveKitchenDetails(accountId: string, dto: KitchenDetailsDto) {
     const account = await this.prisma.kitchenAccount.findUniqueOrThrow({
       where: { id: accountId },
@@ -158,7 +174,15 @@ export class OnboardingService {
         ).map((c) => c.id)
       : [];
 
+    if (dto.username !== undefined) {
+      const check = await this.checkUsername(accountId, dto.username);
+      if (!check.available) throw new ConflictException(check.reason ?? 'Username unavailable');
+    } else if (!account.kitchen) {
+      throw new BadRequestException('Choose a username for your kitchen');
+    }
+
     const data = {
+      ...(dto.username !== undefined && { username: dto.username }),
       name: dto.name,
       kitchenType: dto.kitchenType,
       tagline: dto.tagline,

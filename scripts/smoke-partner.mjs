@@ -108,6 +108,7 @@ step(7, 'Step 2 — kitchen details creates the (invisible) kitchen row');
   const r = await call('POST', '/partner/onboarding/kitchen-details', {
     body: {
       name: `Smoke Test Kitchen ${Date.now()}`,
+      username: `smoke_${Date.now()}`,
       kitchenType: 'HOME_KITCHEN',
       tagline: 'Built by the smoke test',
       prepTimeMins: 20,
@@ -465,7 +466,7 @@ step(29, 'A partner without FSSAI can start an assistance request instead of upl
 
   await call('POST', '/partner/onboarding/owner-details', { body: { ownerName: 'Ravi Kumar' }, token: fssaiToken });
   await call('POST', '/partner/onboarding/kitchen-details', {
-    body: { name: `FSSAI Assist Kitchen ${Date.now()}`, kitchenType: 'HOME_KITCHEN' },
+    body: { name: `FSSAI Assist Kitchen ${Date.now()}`, username: `fssai_${Date.now()}`, kitchenType: 'HOME_KITCHEN' },
     token: fssaiToken,
   });
   await call('POST', '/partner/onboarding/location', {
@@ -1124,7 +1125,7 @@ step(63, 'Premium: tier catalog, purchasing Basic charges the wallet and caps re
   const bv = await call('POST', '/partner/auth/otp/verify', { body: { phone: basicPhone, otp: '123456' }, token: null });
   const bt = bv.data.tokens.accessToken;
   await call('POST', '/partner/onboarding/owner-details', { body: { ownerName: 'Basic Owner' }, token: bt });
-  await call('POST', '/partner/onboarding/kitchen-details', { body: { name: `Basic Kitchen ${Date.now()}`, kitchenType: 'HOME_KITCHEN' }, token: bt });
+  await call('POST', '/partner/onboarding/kitchen-details', { body: { name: `Basic Kitchen ${Date.now()}`, username: `basic_${Date.now()}`, kitchenType: 'HOME_KITCHEN' }, token: bt });
   await call('POST', '/partner/wallet/topup', { body: { amountRs: 1000 }, token: bt });
 
   const purchase = await call('POST', '/partner/premium/purchase', { body: { tier: 'BASIC' }, token: bt });

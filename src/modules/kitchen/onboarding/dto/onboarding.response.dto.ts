@@ -97,4 +97,7 @@ export class OnboardingStatusDto {
 
   @ApiPropertyOptional({ nullable: true, description: 'Created once kitchen details are saved' })
   kitchenId: string | null;
+
+  @ApiPropertyOptional({ nullable: true, example: 'annapurna.kitchen' })
+  kitchenUsername: string | null;
 }
