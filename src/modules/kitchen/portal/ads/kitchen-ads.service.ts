@@ -180,6 +180,14 @@ export class KitchenAdsService {
     return this.toDto(updated, { includeDailyStats: false });
   }
 
+  /**
+   * Ends a campaign and refunds the UNSPENT part of its prepaid budget to the
+   * wallet: `dailyBudgetRs` x full days not yet billed (from the post-fold
+   * `accrualAnchor` through `endDate`) - i.e. remaining days / total days of
+   * the budget. Today counts as spent (billed per whole day). The status flip
+   * is a compare-and-set inside the same transaction as the wallet credit, so
+   * a repeated or concurrent stop refunds exactly once.
+   */
   async stop(accountId: string, id: string) {
     const kitchen = await this.requireKitchen(accountId);
     const campaign = await this.requireOwned(kitchen.id, id);
@@ -190,11 +198,40 @@ export class KitchenAdsService {
     const { accruedSpendRs, accrualAnchor } = wasActive
       ? this.foldSpend(campaign, getIstCalendarDate())
       : { accruedSpendRs: campaign.accruedSpendRs, accrualAnchor: campaign.accrualAnchor };
-    const updated = await this.prisma.reelCampaign.update({
-      where: { id },
-      data: { status: ReelCampaignStatus.ENDED, endedAt: new Date(), accruedSpendRs, accrualAnchor },
+
+    // Legacy campaigns (no endDate / durationDays) were never prepaid per day: no refund.
+    let refundRs = 0;
+    if (campaign.endDate && campaign.durationDays) {
+      const remainingDays = Math.round((campaign.endDate.getTime() - accrualAnchor.getTime()) / DAY_MS) + 1;
+      refundRs = Math.max(0, Math.min(remainingDays, campaign.durationDays)) * campaign.dailyBudgetRs;
+    }
+
+    const stopped = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.reelCampaign.updateMany({
+        where: {
+          id,
+          status: campaign.status,
+          accrualAnchor: campaign.accrualAnchor,
+          accruedSpendRs: campaign.accruedSpendRs,
+        },
+        data: { status: ReelCampaignStatus.ENDED, endedAt: new Date(), accruedSpendRs, accrualAnchor },
+      });
+      if (claimed.count === 0) return false; // already ended / changed concurrently: no second refund
+      if (refundRs > 0) {
+        await this.walletService.credit(kitchen.id, refundRs, WalletTransactionReason.AD_REFUND, {
+          referenceId: id,
+          description: `Boost stopped early - refund of unspent budget (\u20b9${refundRs})`,
+          tx,
+        });
+      }
+      return true;
     });
-    return this.toDto(updated, { includeDailyStats: false });
+
+    const fresh = await this.prisma.reelCampaign.findUniqueOrThrow({ where: { id } });
+    if (!stopped && fresh.status !== ReelCampaignStatus.ENDED) {
+      throw new BadRequestException('The campaign was just updated - please try again');
+    }
+    return this.toDto(fresh, { includeDailyStats: false });
   }
 
   estimateReach(dailyBudgetRs: number) {

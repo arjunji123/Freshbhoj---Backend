@@ -129,6 +129,37 @@ export class AuthService {
     return { accountType: kitchenAccount ? 'KITCHEN' : 'CUSTOMER' };
   }
 
+  /**
+   * Unified sign-in lookup. Reveals whether a number is registered, so it is
+   * heavily rate limited (per IP and per phone) and returns only coarse flags.
+   * Deleted accounts count as absent; banned/suspended ones set `isBlocked`.
+   */
+  async identify(rawPhone: string, ip = 'unknown'): Promise<{
+    isUser: boolean;
+    isKitchen: boolean;
+    isBlocked: boolean;
+    kitchenStatus?: string;
+  }> {
+    const phone = normalizePhone(rawPhone);
+    await this.rateLimit.consumeOrThrow('identify-ip:' + ip, 30, 600, 'Too many lookups from this network. Please try again later.');
+    await this.rateLimit.consumeOrThrow('identify:' + phone, 10, 600, 'Too many attempts for this number. Please wait a few minutes.');
+
+    const [user, kitchen] = await Promise.all([
+      this.prisma.user.findUnique({ where: { phone }, select: { status: true } }),
+      this.prisma.kitchenAccount.findUnique({ where: { phone }, select: { status: true } }),
+    ]);
+    const isUser = !!user && user.status !== UserStatus.DELETED;
+    const isKitchen = !!kitchen && kitchen.status !== 'DELETED';
+    const isBlocked =
+      (isUser && user!.status === UserStatus.BANNED) || (isKitchen && kitchen!.status === 'SUSPENDED');
+    return {
+      isUser,
+      isKitchen,
+      isBlocked,
+      ...(isKitchen && { kitchenStatus: kitchen!.status }),
+    };
+  }
+
   // ──────────────────────────────────────────────────────────────────────────
   // ACCOUNT DELETION (self-serve, no human in the loop)
   // Powers the public /delete-account web page required by Play Store's

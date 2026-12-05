@@ -119,6 +119,9 @@ export class OrdersService {
       }
     }
 
+    // Required / min / max customisation groups must still hold at checkout.
+    this.cartService.assertCartLinesValid(items);
+
     // Re-price server-side. Never trust totals computed on the device.
     const pricedLines = items.map((item) => ({ item, priced: this.cartService.priceLine(item) }));
     const itemsTotal = pricedLines.reduce((sum, l) => sum + l.priced.lineTotal, 0);
@@ -233,7 +236,7 @@ export class OrdersService {
           data: { couponCode: null, coinsToRedeem: 0, sourceStoryId: null, sourceReelId: null },
         });
         if (coupon.valid && coupon.code) {
-          await tx.coupon.updateMany({ where: { code: coupon.code }, data: { usedCount: { increment: 1 } } });
+          await this.consumeCouponInTx(tx, userId, created.id, coupon.code);
         }
         if (coins.redeemed > 0) {
           await this.debitCoins(tx, userId, coins.redeemed);
@@ -472,6 +475,55 @@ export class OrdersService {
     });
 
     return this.toOrderDetail(updated);
+  }
+
+  /**
+   * Cancels orders abandoned in PENDING_PAYMENT for longer than `olderThanMinutes`.
+   * Same settlement path as a customer cancel (`settleCancellation`); for these
+   * orders nothing was reserved yet (coupon use, coins and stock are only taken
+   * once an order leaves PENDING_PAYMENT) so that is a no-op today, but any
+   * future hold is released in one place. Each order is claimed atomically
+   * (status PENDING_PAYMENT -> CANCELLED), so overlapping runs, other
+   * instances, or a racing confirmPayment can never double-process one.
+   */
+  async cancelAbandonedUnpaidOrders(olderThanMinutes = 30, batch = 100): Promise<number> {
+    const cutoff = new Date(Date.now() - olderThanMinutes * 60_000);
+    const stale = await this.prisma.order.findMany({
+      where: { status: OrderStatus.PENDING_PAYMENT, createdAt: { lt: cutoff } },
+      select: {
+        id: true, userId: true, orderNumber: true, status: true, paymentMethod: true,
+        paymentStatus: true, totalAmount: true, coinsRedeemed: true, couponCode: true,
+      },
+      orderBy: { createdAt: 'asc' },
+      take: batch,
+    });
+    let cancelled = 0;
+    for (const order of stale) {
+      try {
+        const done = await this.prisma.$transaction(async (tx) => {
+          const claimed = await tx.order.updateMany({
+            where: { id: order.id, status: OrderStatus.PENDING_PAYMENT },
+            data: {
+              status: OrderStatus.CANCELLED,
+              cancelledAt: new Date(),
+              cancelReason: 'Payment not completed in time',
+              ...(order.paymentStatus !== PaymentStatus.PAID && { paymentStatus: PaymentStatus.FAILED }),
+            },
+          });
+          if (claimed.count === 0) return false;
+          await tx.orderStatusEvent.create({
+            data: { orderId: order.id, status: OrderStatus.CANCELLED, note: 'Payment not completed in time' },
+          });
+          await this.settleCancellation(tx, order);
+          return true;
+        });
+        if (done) cancelled += 1;
+      } catch (err) {
+        this.logger.error(`Failed to cancel abandoned order ${order.id}: ${err}`);
+      }
+    }
+    if (cancelled) this.logger.log(`Cancelled ${cancelled} abandoned unpaid order(s)`);
+    return cancelled;
   }
 
   /**
@@ -745,6 +797,35 @@ export class OrdersService {
         data: { userId: order.userId, amount: order.coinsRedeemed, reason: CoinTransactionReason.ORDER_REFUND },
       });
     }
+  }
+
+  /**
+   * Consumes one coupon use inside the order transaction. A per-(user, coupon)
+   * transaction-scoped advisory lock serialises concurrent orders of the same
+   * user with the same coupon, so the per-user limit (re-counted here, after the
+   * lock) cannot be exceeded by two racing requests. The global `usageLimit`
+   * is enforced by a conditional increment. Throws -> the whole order rolls back.
+   */
+  private async consumeCouponInTx(tx: Prisma.TransactionClient, userId: string, orderId: string, code: string) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`coupon:${userId}:${code}`}, 0))`;
+    const coupon = await tx.coupon.findUnique({ where: { code }, select: { perUserLimit: true } });
+    if (coupon && coupon.perUserLimit > 0) {
+      const usedByUser = await tx.order.count({
+        where: {
+          userId,
+          couponCode: code,
+          id: { not: orderId },
+          status: { notIn: [OrderStatus.CANCELLED, OrderStatus.PENDING_PAYMENT] },
+        },
+      });
+      if (usedByUser >= coupon.perUserLimit) {
+        throw new ConflictException('You have already used this coupon');
+      }
+    }
+    const bumped = await tx.$executeRaw`
+      UPDATE "coupons" SET "usedCount" = "usedCount" + 1
+      WHERE "code" = ${code} AND ("usageLimit" IS NULL OR "usedCount" < "usageLimit")`;
+    if (bumped === 0) throw new ConflictException('This coupon has been fully redeemed');
   }
 
   /**

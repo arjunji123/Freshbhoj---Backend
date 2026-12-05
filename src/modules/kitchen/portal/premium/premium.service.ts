@@ -29,7 +29,7 @@ export interface TierFeatures {
   dedicatedGrowthManager: boolean;
 }
 
-const TIER_FEATURES: Record<PremiumTier, TierFeatures> = {
+export const TIER_FEATURES: Record<PremiumTier, TierFeatures> = {
   BASIC: {
     reelsPerMonth: REEL_CAP_BASIC,
     advancedAnalytics: false,

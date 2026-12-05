@@ -116,6 +116,12 @@ export class ReelDto {
     description: 'Present when the reel is shoppable — powers the in-feed Add to cart CTA',
   })
   meal: ReelMealDto | null;
+
+  @ApiProperty({
+    example: false,
+    description: 'True when this reel was placed by an active paid boost / premium priority. Show a "Sponsored" tag.',
+  })
+  isSponsored: boolean;
 }
 
 export class ReelLikeDto {

@@ -56,3 +56,14 @@ export class RefreshTokenDto {
   @IsNotEmpty()
   refreshToken: string;
 }
+
+/**
+ * Unified sign-in lookup
+ */
+export class IdentifyDto {
+  @ApiProperty({ example: '+919876543210', description: 'Valid Indian mobile number' })
+  @IsString()
+  @IsNotEmpty()
+  @IsMobilePhone('en-IN', {}, { message: 'Please enter a valid Indian mobile number' })
+  phone: string;
+}

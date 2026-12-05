@@ -97,3 +97,20 @@ export class VerifyOtpResultDto {
   @ApiProperty({ type: TokenPairDto })
   tokens: TokenPairDto;
 }
+
+export class IdentifyResultDto {
+  @ApiProperty({ example: true, description: 'A (non-deleted) customer account exists for this phone.' })
+  isUser: boolean;
+
+  @ApiProperty({ example: false, description: 'A (non-deleted) kitchen-partner account exists for this phone.' })
+  isKitchen: boolean;
+
+  @ApiProperty({ example: false, description: 'True when an existing account is banned (customer) or suspended (kitchen).' })
+  isBlocked: boolean;
+
+  @ApiPropertyOptional({
+    example: 'ONBOARDING',
+    description: 'Only present when isKitchen. KitchenAccountStatus: PENDING_VERIFICATION, ONBOARDING, UNDER_REVIEW, ACTIVE, REJECTED or SUSPENDED.',
+  })
+  kitchenStatus?: string;
+}

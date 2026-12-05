@@ -7,6 +7,19 @@ import { paginate, toSkip } from '../../../../common/dto/pagination.dto';
 /** Placeholder flat commission rate — no real rate-card/tiering exists yet. */
 export const PLATFORM_COMMISSION_PERCENT = 10;
 
+/**
+ * COMMISSION BASE (single source of truth - change the rule here only):
+ * commission is charged on an order's ITEM SUBTOTAL AFTER DISCOUNTS, i.e.
+ * `max(0, itemsTotal - discount)`. GST (`taxes`) and `deliveryFee` are
+ * excluded because they are not the kitchen's food revenue. The same rule
+ * applies to every payment method (COD, UPI, wallet). The kitchen's net
+ * earning for an order is `base - floor-rounded commission` (see
+ * `commissionBaseToNet`).
+ */
+export function commissionBaseToNet(totalBaseRs: number): number {
+  return Math.floor(totalBaseRs * (1 - PLATFORM_COMMISSION_PERCENT / 100));
+}
+
 /** Caps how far back "Recent Transactions" reaches into each source before merging. */
 const TRANSACTION_SOURCE_CAP = 200;
 
@@ -192,15 +205,16 @@ export class PayoutsService {
   // ──────────────────────────────────────────────────────────────────────────
 
   /**
-   * netEarnings = sum(DELIVERED order totalAmount) × (1 − commission), floored to whole rupees.
+   * netEarnings = sum(DELIVERED order max(0, itemsTotal − discount)) × (1 − commission), floored to
+   * whole rupees (GST and delivery fee excluded - see PLATFORM_COMMISSION_PERCENT's doc).
    * availableForPayout = max(0, netEarnings − totalPaidOut − pendingRequests).
    */
   private async computeEarnings(kitchenId: string, accountId: string, db: Prisma.TransactionClient | PrismaService = this.prisma) {
-    const [deliveredAgg, paidAgg, pendingAgg] = await Promise.all([
-      db.order.aggregate({
-        where: { kitchenId, status: OrderStatus.DELIVERED },
-        _sum: { totalAmount: true },
-      }),
+    const [deliveredRows, paidAgg, pendingAgg] = await Promise.all([
+      db.$queryRaw<{ base: bigint | number | null }[]>`
+        SELECT COALESCE(SUM(GREATEST("itemsTotal" - "discount", 0)), 0) AS base
+        FROM "orders"
+        WHERE "kitchenId" = ${kitchenId} AND "status" = 'DELIVERED'::"OrderStatus"`,
       db.payout.aggregate({
         where: { accountId, status: PayoutStatus.PAID },
         _sum: { amount: true },
@@ -211,8 +225,8 @@ export class PayoutsService {
       }),
     ]);
 
-    const grossRevenue = deliveredAgg._sum.totalAmount ?? 0;
-    const netEarnings = Math.floor(grossRevenue * (1 - PLATFORM_COMMISSION_PERCENT / 100));
+    const commissionBase = Number(deliveredRows[0]?.base ?? 0);
+    const netEarnings = commissionBaseToNet(commissionBase);
     const totalPaidOut = paidAgg._sum.amount ?? 0;
     const pendingRequests = pendingAgg._sum.amount ?? 0;
     const availableForPayout = Math.max(0, netEarnings - totalPaidOut - pendingRequests);

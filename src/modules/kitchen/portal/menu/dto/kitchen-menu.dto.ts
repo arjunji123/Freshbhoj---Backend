@@ -155,26 +155,26 @@ export class UpsertMealDto {
   @Min(0)
   proteinG: number;
 
-  @ApiPropertyOptional({ example: 88 })
+  @ApiPropertyOptional({ example: 88, nullable: true, description: 'Send null to clear' })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
   @Min(0)
-  carbsG?: number;
+  carbsG?: number | null;
 
-  @ApiPropertyOptional({ example: 24 })
+  @ApiPropertyOptional({ example: 24, nullable: true, description: 'Send null to clear' })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
   @Min(0)
-  fatG?: number;
+  fatG?: number | null;
 
-  @ApiPropertyOptional({ example: 11 })
+  @ApiPropertyOptional({ example: 11, nullable: true, description: 'Send null to clear' })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
   @Min(0)
-  fiberG?: number;
+  fiberG?: number | null;
 
   @ApiPropertyOptional({ example: '1 full thali (approx. 650 g)' })
   @IsOptional()
@@ -236,9 +236,9 @@ export class UpdateMealDto {
   @ApiPropertyOptional({ enum: GoalTag, isArray: true }) @IsOptional() @IsArray() @IsEnum(GoalTag, { each: true }) goalTags?: GoalTag[];
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsNumber() @Min(0) calories?: number;
   @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsNumber() @Min(0) proteinG?: number;
-  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsNumber() @Min(0) carbsG?: number;
-  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsNumber() @Min(0) fatG?: number;
-  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsNumber() @Min(0) fiberG?: number;
+  @ApiPropertyOptional({ nullable: true, description: 'Send null to clear' }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) carbsG?: number | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Send null to clear' }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) fatG?: number | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Send null to clear' }) @IsOptional() @Type(() => Number) @IsNumber() @Min(0) fiberG?: number | null;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80) servingSize?: string;
   @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMaxSize(30) @IsString({ each: true }) @MaxLength(300, { each: true }) ingredients?: string[];
   @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMaxSize(15) @IsString({ each: true }) @MaxLength(300, { each: true }) allergens?: string[];

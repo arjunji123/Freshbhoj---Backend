@@ -54,10 +54,10 @@ export class UpdateKitchenProfileDto {
   @IsString()
   coverImage?: string;
 
-  @ApiPropertyOptional({ example: '+919876500011' })
-  @IsOptional()
+  @ApiPropertyOptional({ example: '+919876500011', nullable: true, description: 'Send null to clear the contact phone' })
+  @IsOptional() // skips validation for undefined AND null: null clears the field
   @Matches(/^\+91[6-9]\d{9}$/, { message: 'Enter a valid Indian number with +91' })
-  contactPhone?: string;
+  contactPhone?: string | null;
 
   @ApiPropertyOptional({ example: 25 })
   @IsOptional()

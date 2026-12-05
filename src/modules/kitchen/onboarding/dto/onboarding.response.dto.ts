@@ -100,4 +100,24 @@ export class OnboardingStatusDto {
 
   @ApiPropertyOptional({ nullable: true, example: 'annapurna.kitchen' })
   kitchenUsername: string | null;
+
+  @ApiPropertyOptional({ nullable: true, example: 'Annapurna Kitchen', description: 'Saved kitchen name, for prefilling the form on resume' })
+  kitchenName: string | null;
+
+  @ApiPropertyOptional({ nullable: true, example: 'HOME_KITCHEN', description: 'Saved kitchen type' })
+  kitchenType: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: 'object',
+    additionalProperties: true,
+    description: 'Other saved kitchen fields (tagline, description, logoUrl, coverImage, contactPhone, prepTimeMins, opensAt, closesAt, addressLine, locality, city, state, pincode, latitude, longitude, serviceRadiusKm). Null until kitchen details are first saved.',
+  })
+  kitchenDetails: Record<string, unknown> | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  ownerName: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  email: string | null;
 }

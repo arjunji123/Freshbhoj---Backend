@@ -11,3 +11,10 @@ export class NotificationsQueryDto extends PaginationQueryDto {
   @IsIn(NOTIFICATION_CATEGORIES)
   category?: CustomerNotificationCategory;
 }
+
+export class UnreadCountQueryDto {
+  @ApiPropertyOptional({ enum: NOTIFICATION_CATEGORIES, description: 'Count only this kind of notification' })
+  @IsOptional()
+  @IsIn(NOTIFICATION_CATEGORIES)
+  category?: CustomerNotificationCategory;
+}

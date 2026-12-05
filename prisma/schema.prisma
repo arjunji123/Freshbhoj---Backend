@@ -1075,6 +1075,8 @@ enum WalletTransactionReason {
   TOPUP
   AD_BOOST
   PREMIUM_PLAN
+  /// Unspent budget returned when a boost is stopped early.
+  AD_REFUND
 }
 
 model KitchenWallet {

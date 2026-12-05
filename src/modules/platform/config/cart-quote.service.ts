@@ -6,6 +6,7 @@ import { buildPriceBreakdown, PRICING } from '../../../common/utils/pricing';
 import { getIstTodayDateOnly, isKitchenOpenNow } from '../../../common/utils/kitchen';
 import { paymentsEnabled } from '../../../common/utils/payments';
 import { ratingOrNull } from '../../../common/utils/rating';
+import { assertValidCustomizationSelection } from '../../../common/utils/customizations';
 import { CartQuoteDto } from './cart-quote.dto';
 
 const hoursSelect = {
@@ -31,7 +32,7 @@ export class CartQuoteService {
       where: { id: { in: mealIds }, kitchen: { status: 'ACTIVE' } },
       select: {
         id: true, name: true, images: true, price: true, mrp: true, foodType: true, isAvailable: true, kitchenId: true,
-        customizationGroups: { select: { options: { select: { id: true, name: true, priceDelta: true, isAvailable: true } } } },
+        customizationGroups: { select: { name: true, isRequired: true, minSelect: true, maxSelect: true, options: { select: { id: true, name: true, priceDelta: true, isAvailable: true } } } },
         kitchen: {
           select: {
             id: true, name: true, slug: true, logoUrl: true, isVerified: true, rating: true, prepTimeMins: true,
@@ -61,6 +62,7 @@ export class CartQuoteService {
     const lines = dto.items.map((item) => {
       const meal = byId.get(item.mealId)!;
       const options = meal.customizationGroups.flatMap((g) => g.options);
+      assertValidCustomizationSelection(meal.customizationGroups, item.customizationIds ?? [], meal.name);
       const picked = (item.customizationIds ?? []).map((id) => options.find((o) => o.id === id && o.isAvailable));
       if (picked.some((o) => !o)) {
         throw new BadRequestException('One or more selected add-ons are not available for this meal');

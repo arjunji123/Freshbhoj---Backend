@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import * as admin from 'firebase-admin';
 import { v4 as uuidv4 } from 'uuid';
 import * as path from 'path';
+import { assertFileContentMatches } from './file-sniff';
 
 /** Upload purposes (KitchenUploadPurpose) holding KYC / licence documents. */
 const PRIVATE_PURPOSES = new Set(['DOCUMENT', 'FSSAI_ASSISTANCE_DOCUMENT']);
@@ -41,6 +42,7 @@ export class UploadService {
     file: Express.Multer.File,
     userId: string,
   ): Promise<string> {
+    assertFileContentMatches(file);
     const ext = path.extname(file.originalname).toLowerCase();
     const key = `users/profile-images/${userId}/${uuidv4()}${ext}`;
 
@@ -56,6 +58,7 @@ export class UploadService {
     accountId: string,
     purpose: string,
   ): Promise<string> {
+    assertFileContentMatches(file);
     const ext = path.extname(file.originalname).toLowerCase();
     const folder = purpose.toLowerCase().replace(/_/g, '-');
     const key = `kitchens/${accountId}/${folder}/${uuidv4()}${ext}`;

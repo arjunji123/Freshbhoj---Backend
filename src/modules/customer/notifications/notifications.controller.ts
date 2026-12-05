@@ -2,7 +2,7 @@ import { Controller, Get, HttpCode, HttpStatus, Post, Query } from '@nestjs/comm
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { User } from '@prisma/client';
 import { CustomerNotificationsService } from './notifications.service';
-import { NotificationsQueryDto } from './dto/notifications.dto';
+import { NotificationsQueryDto, UnreadCountQueryDto } from './dto/notifications.dto';
 import { MarkReadResultDto, NotificationInboxDto, UnreadCountDto } from './dto/notifications.response.dto';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { ApiEnvelope } from '../../../common/decorators/api-envelope.decorator';
@@ -28,8 +28,8 @@ export class CustomerNotificationsController {
   @Get('unread-count')
   @ApiOperation({ summary: 'Unread badge count' })
   @ApiEnvelope(UnreadCountDto)
-  async unreadCount(@CurrentUser() user: User) {
-    return { message: 'Unread count fetched', data: await this.notificationsService.unreadCount(user.id) };
+  async unreadCount(@CurrentUser() user: User, @Query() query: UnreadCountQueryDto) {
+    return { message: 'Unread count fetched', data: await this.notificationsService.unreadCount(user.id, query.category) };
   }
 
   @Post('read-all')

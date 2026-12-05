@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { OrderStatus, SubscriptionStatus } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { buildPageMeta } from '../../../common/dto/pagination.dto';
@@ -13,8 +13,12 @@ interface Entry {
   createdAt: Date;
 }
 
-/** Hard ceiling on how deep one request will look into each source. */
-const MAX_WINDOW = 200;
+/**
+ * Deepest `page * limit` one request will serve. Each source is read down to
+ * `page * limit` rows and merge-sorted, so any page up to this depth is exact
+ * (no silent truncation); beyond it we say so instead of returning wrong pages.
+ */
+const MAX_DEPTH = 10_000;
 
 /**
  * The customer notification inbox.
@@ -32,7 +36,10 @@ export class CustomerNotificationsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async list(userId: string, page = 1, limit = 20, category?: CustomerNotificationCategory) {
-    const window = Math.min(page * limit, MAX_WINDOW);
+    const window = page * limit;
+    if (window > MAX_DEPTH) {
+      throw new BadRequestException('That page is too far back - filter by category or mark notifications as read');
+    }
     const wants = (c: CustomerNotificationCategory) => !category || category === c;
 
     const [orderEvents, messages, wallet, subscriptions, counts, readAt] = await Promise.all([
@@ -56,8 +63,8 @@ export class CustomerNotificationsService {
     };
   }
 
-  async unreadCount(userId: string) {
-    const { unread } = await this.countsFor(userId);
+  async unreadCount(userId: string, category?: CustomerNotificationCategory) {
+    const { unread } = await this.countsFor(userId, category);
     return { unreadCount: unread };
   }
 
@@ -228,22 +235,24 @@ export class CustomerNotificationsService {
       wants('SUBSCRIPTION') ? this.prisma.subscription.count({ where: subWhere }) : 0,
     ]);
     const unread = await Promise.all([
-      this.prisma.orderStatusEvent.count({ where: { ...orderEventWhere, createdAt: unreadAfter } }),
-      this.prisma.orderMessage.count({ where: { ...messageWhere, createdAt: unreadAfter } }),
-      this.prisma.customerWalletTransaction.count({ where: { ...walletWhere, createdAt: unreadAfter } }),
-      unreadAfter
-        ? this.prisma.subscription.count({
-            where: {
-              userId,
-              OR: [
-                { status: SubscriptionStatus.ACTIVE, approvedAt: unreadAfter },
-                { status: SubscriptionStatus.PAUSED, pausedAt: unreadAfter },
-                { status: SubscriptionStatus.CANCELLED, cancelledAt: unreadAfter },
-                { status: SubscriptionStatus.REJECTED, updatedAt: unreadAfter },
-              ],
-            },
-          })
-        : this.prisma.subscription.count({ where: subWhere }),
+      wants('ORDER') ? this.prisma.orderStatusEvent.count({ where: { ...orderEventWhere, createdAt: unreadAfter } }) : 0,
+      wants('ORDER') ? this.prisma.orderMessage.count({ where: { ...messageWhere, createdAt: unreadAfter } }) : 0,
+      wants('WALLET') ? this.prisma.customerWalletTransaction.count({ where: { ...walletWhere, createdAt: unreadAfter } }) : 0,
+      !wants('SUBSCRIPTION')
+        ? 0
+        : unreadAfter
+          ? this.prisma.subscription.count({
+              where: {
+                userId,
+                OR: [
+                  { status: SubscriptionStatus.ACTIVE, approvedAt: unreadAfter },
+                  { status: SubscriptionStatus.PAUSED, pausedAt: unreadAfter },
+                  { status: SubscriptionStatus.CANCELLED, cancelledAt: unreadAfter },
+                  { status: SubscriptionStatus.REJECTED, updatedAt: unreadAfter },
+                ],
+              },
+            })
+          : this.prisma.subscription.count({ where: subWhere }),
     ]);
 
     return {

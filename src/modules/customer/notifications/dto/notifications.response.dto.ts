@@ -21,7 +21,7 @@ export class CustomerNotificationDto {
 export class NotificationInboxDto {
   @ApiProperty({ type: [CustomerNotificationDto] }) items: CustomerNotificationDto[];
   @ApiProperty({ type: PageMetaDto }) meta: PageMetaDto;
-  @ApiProperty({ description: 'Unread across every category, regardless of the filter' }) unreadCount: number;
+  @ApiProperty({ description: 'Unread count, restricted to the requested `category` when one is given (all categories otherwise)' }) unreadCount: number;
 }
 
 export class UnreadCountDto {

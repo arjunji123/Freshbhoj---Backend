@@ -10,6 +10,7 @@ import { CouponsService } from '../../platform/coupons/coupons.service';
 import { ReferralService } from '../../platform/referral/referral.service';
 import { buildPriceBreakdown, PRICING } from '../../../common/utils/pricing';
 import { getIstTodayDateOnly, isKitchenOpenNow } from '../../../common/utils/kitchen';
+import { assertValidCustomizationSelection } from '../../../common/utils/customizations';
 import { AddCartItemDto, UpdateCartItemDto } from './dto/cart.dto';
 
 /**
@@ -68,7 +69,10 @@ function cartItemInclude() {
           select: {
             id: true,
             name: true,
-            options: { select: { id: true, name: true, priceDelta: true } },
+            isRequired: true,
+            minSelect: true,
+            maxSelect: true,
+            options: { select: { id: true, name: true, priceDelta: true, isAvailable: true } },
           },
         },
       },
@@ -124,7 +128,7 @@ export class CartService {
         kitchenId: true,
         isAvailable: true,
         customizationGroups: {
-          select: { id: true, name: true, maxSelect: true, options: { select: { id: true, isAvailable: true } } },
+          select: { id: true, name: true, isRequired: true, minSelect: true, maxSelect: true, options: { select: { id: true, isAvailable: true } } },
         },
       },
     });
@@ -464,29 +468,16 @@ export class CartService {
   }
 
   private assertValidCustomizations(
-    meal: { customizationGroups: { name?: string; maxSelect?: number; options: { id: string; isAvailable: boolean }[] }[] },
+    meal: { customizationGroups: { name?: string; isRequired?: boolean; minSelect?: number; maxSelect?: number; options: { id: string; isAvailable: boolean }[] }[] },
     customizationIds: string[],
   ) {
-    if (!customizationIds.length) return;
-    if (new Set(customizationIds).size !== customizationIds.length) {
-      throw new BadRequestException('Each add-on can only be selected once');
-    }
+    assertValidCustomizationSelection(meal.customizationGroups, customizationIds);
+  }
 
-    const available = new Set(
-      meal.customizationGroups.flatMap((g) => g.options.filter((o) => o.isAvailable).map((o) => o.id)),
-    );
-    const invalid = customizationIds.filter((id) => !available.has(id));
-    if (invalid.length) {
-      throw new BadRequestException('One or more selected add-ons are not available for this meal');
-    }
-
-    // A group's maxSelect (e.g. "pick one") must hold server-side, not just in the app UI.
-    const chosen = new Set(customizationIds);
-    for (const group of meal.customizationGroups) {
-      const picked = group.options.filter((o) => chosen.has(o.id)).length;
-      if (group.maxSelect && picked > group.maxSelect) {
-        throw new BadRequestException(`You can pick at most ${group.maxSelect} option(s) for ${group.name ?? 'this group'}`);
-      }
+  /** placeOrder-time re-check of every cart line (a meal's groups may have changed since it was added). */
+  assertCartLinesValid(items: CartItemRow[]) {
+    for (const item of items) {
+      assertValidCustomizationSelection(item.meal.customizationGroups, item.customizationIds, item.meal.name);
     }
   }
 

@@ -6,6 +6,14 @@ import { RateLimitService } from '../../../redis/rate-limit.service';
 import { Paginated, paginate, toSkip } from '../../../common/dto/pagination.dto';
 import { getIstCalendarDate } from '../../../common/utils/kitchen';
 import { ReelFeedQueryDto, ReelFeedType } from './dto/reels.dto';
+import { TIER_FEATURES } from '../../kitchen/portal/premium/premium.service';
+
+/** Ad-slot policy for the FOR_YOU feed: one promoted reel per PROMO_GROUP items (4 organic + 1 promoted). */
+const PROMO_GROUP = 5;
+/** Score given to a premium-priority reel that has no paid campaign (a campaign scores its dailyBudgetRs). */
+const PREMIUM_BASE_SCORE = 10;
+/** Cap on premium-priority reels pulled into the promoted pool per kitchen. */
+const PREMIUM_REELS_PER_KITCHEN = 5;
 
 const REEL_SELECT = Prisma.validator<Prisma.ReelSelect>()({
   id: true,
@@ -122,6 +130,46 @@ export class ReelsService {
       where.publishedAt = { gte: sevenDaysAgo };
     }
 
+    // Promoted slots only on the plain "For you" discovery feed (not search / filters / a kitchen's own reels).
+    const promote =
+      (query.feed ?? ReelFeedType.FOR_YOU) === ReelFeedType.FOR_YOU &&
+      !query.q && !query.kitchenId && !query.cuisineId;
+    const promotedPool = promote ? await this.getPromotedPool(where) : [];
+    const promotedPerPage = Math.min(promotedPool.length, Math.floor(limit / PROMO_GROUP));
+
+    if (promotedPerPage > 0) {
+      // Rotate through the pool page by page; indices are distinct within a page.
+      const picked: ReelRow[] = [];
+      for (let i = 0; i < promotedPerPage; i++) {
+        picked.push(promotedPool[(((page - 1) * promotedPerPage) + i) % promotedPool.length]);
+      }
+      const organicLimit = limit - promotedPerPage;
+      const organicWhere: Prisma.ReelWhereInput = { ...where, id: { notIn: promotedPool.map((r) => r.id) } };
+      const [organic, organicTotal] = await Promise.all([
+        this.prisma.reel.findMany({
+          where: organicWhere,
+          select: REEL_SELECT,
+          orderBy: this.buildOrderBy(query.feed),
+          skip: toSkip(page, organicLimit),
+          take: organicLimit,
+        }),
+        this.prisma.reel.count({ where: organicWhere }),
+      ]);
+      // Interleave: promoted lands at slot 2 of every group of 5 (never first, so the page opens organically).
+      const merged: Array<{ row: ReelRow; sponsored: boolean }> = organic.map((row) => ({ row, sponsored: false }));
+      picked.forEach((row, i) => {
+        merged.splice(Math.min(1 + i * PROMO_GROUP, merged.length), 0, { row, sponsored: true });
+      });
+      const engagement = await this.getEngagement(userId, merged.map((m) => m.row.id));
+      await this.trackImpressions(merged.map((m) => m.row.id));
+      return paginate(
+        merged.map((m) => this.toReel(m.row, engagement, m.sponsored)),
+        page,
+        organicLimit,
+        organicTotal,
+      );
+    }
+
     const [rows, total] = await Promise.all([
       this.prisma.reel.findMany({
         where,
@@ -137,6 +185,59 @@ export class ReelsService {
     await this.trackImpressions(rows.map((r) => r.id));
 
     return paginate(rows.map((r) => this.toReel(r, engagement)), page, limit, total);
+  }
+
+  /**
+   * Reels eligible for a promoted slot, best first: an ACTIVE, in-date `ReelCampaign` (budget is paid up
+   * front from the wallet, so ACTIVE + in-date means funded) scores its `dailyBudgetRs`; reels of kitchens
+   * on a premium tier with `priorityBoostMultiplier` > 1 score a base value. Both are scaled by the
+   * kitchen's multiplier. Must still satisfy the normal feed visibility `where`.
+   */
+  private async getPromotedPool(visible: Prisma.ReelWhereInput): Promise<ReelRow[]> {
+    const today = getIstCalendarDate();
+    const [campaigns, premiums] = await Promise.all([
+      this.prisma.reelCampaign.findMany({
+        where: {
+          status: ReelCampaignStatus.ACTIVE,
+          OR: [{ endDate: null }, { endDate: { gte: today } }],
+          reel: visible,
+        },
+        select: { reelId: true, dailyBudgetRs: true, kitchenId: true },
+      }),
+      this.prisma.kitchenPremiumSubscription.findMany({
+        where: { status: 'ACTIVE', currentPeriodEnd: { gte: today } },
+        select: { kitchenId: true, tier: true },
+      }),
+    ]);
+    const multiplier = new Map<string, number>();
+    for (const p of premiums) multiplier.set(p.kitchenId, TIER_FEATURES[p.tier].priorityBoostMultiplier);
+
+    const score = new Map<string, number>();
+    for (const c of campaigns) {
+      score.set(c.reelId, Math.max(score.get(c.reelId) ?? 0, c.dailyBudgetRs * (multiplier.get(c.kitchenId) ?? 1)));
+    }
+    const boostedKitchens = [...multiplier].filter(([, m]) => m > 1).map(([k]) => k);
+    if (boostedKitchens.length) {
+      const reels = await this.prisma.reel.findMany({
+        where: { AND: [visible, { kitchenId: { in: boostedKitchens } }] },
+        select: { id: true, kitchenId: true },
+        orderBy: { publishedAt: 'desc' },
+        take: boostedKitchens.length * PREMIUM_REELS_PER_KITCHEN * 2,
+      });
+      const perKitchen = new Map<string, number>();
+      for (const r of reels) {
+        const n = perKitchen.get(r.kitchenId) ?? 0;
+        if (n >= PREMIUM_REELS_PER_KITCHEN) continue;
+        perKitchen.set(r.kitchenId, n + 1);
+        score.set(r.id, Math.max(score.get(r.id) ?? 0, PREMIUM_BASE_SCORE * (multiplier.get(r.kitchenId) ?? 1)));
+      }
+    }
+    if (!score.size) return [];
+
+    const ranked = [...score].sort((a, b) => b[1] - a[1]).slice(0, 50).map(([id]) => id);
+    const rows = await this.prisma.reel.findMany({ where: { id: { in: ranked } }, select: REEL_SELECT });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return ranked.map((id) => byId.get(id)).filter((r): r is ReelRow => !!r);
   }
 
   async findOne(reelId: string, userId?: string) {
@@ -287,7 +388,7 @@ export class ReelsService {
     };
   }
 
-  private toReel(reel: ReelRow, engagement: { liked: Set<string>; saved: Set<string> }) {
+  private toReel(reel: ReelRow, engagement: { liked: Set<string>; saved: Set<string> }, sponsored = false) {
     return {
       id: reel.id,
       videoUrl: reel.videoUrl,
@@ -308,6 +409,7 @@ export class ReelsService {
       },
       isLiked: engagement.liked.has(reel.id),
       isSaved: engagement.saved.has(reel.id),
+      isSponsored: sponsored,
       kitchen: { ...reel.kitchen, rating: ratingOrNull(reel.kitchen.rating) },
       /** Present when the reel is shoppable — renders the in-feed Add to cart CTA. */
       meal: reel.meal

@@ -3,6 +3,7 @@ import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
 import { OrderMessagesController } from './order-messages.controller';
 import { OrderMessagesService } from './order-messages.service';
+import { OrdersCleanupService } from './orders-cleanup.service';
 import { CartModule } from '../cart/cart.module';
 import { CouponsModule } from '../../platform/coupons/coupons.module';
 import { ReferralModule } from '../../platform/referral/referral.module';
@@ -13,7 +14,7 @@ import { CustomerWalletModule } from '../wallet/wallet.module';
 @Module({
   imports: [CartModule, CouponsModule, ReferralModule, AddressesModule, NotificationsModule, CustomerWalletModule],
   controllers: [OrdersController, OrderMessagesController],
-  providers: [OrdersService, OrderMessagesService],
+  providers: [OrdersService, OrderMessagesService, OrdersCleanupService],
   exports: [OrdersService],
 })
 export class OrdersModule {}

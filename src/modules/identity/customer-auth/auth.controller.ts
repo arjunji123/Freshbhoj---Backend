@@ -11,13 +11,14 @@ import {
 import { ClientIp } from '../../../common/decorators/client-ip.decorator';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiBody } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
-import { SendOtpDto, VerifyOtpDto, RefreshTokenDto, AccountTypeDto } from './dto/auth.dto';
+import { SendOtpDto, VerifyOtpDto, RefreshTokenDto, AccountTypeDto, IdentifyDto } from './dto/auth.dto';
 import { Public } from '../../../common/decorators/public.decorator';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { User } from '@prisma/client';
 import {
   AccountTypeResultDto,
+  IdentifyResultDto,
   SendOtpResultDto,
   TokenPairDto,
   UserDto,
@@ -127,6 +128,27 @@ export class AuthController {
   async getAccountType(@Body() dto: AccountTypeDto) {
     const result = await this.authService.getAccountType(dto.phone);
     return { message: 'Account type resolved', data: result };
+  }
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // POST /auth/identify
+  // Public: unified sign-in lookup (customer + kitchen)
+  // ──────────────────────────────────────────────────────────────────────────
+  @Public()
+  @Post('identify')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Unified sign-in lookup: is this phone a customer, a kitchen partner, or both?',
+    description:
+      'Call before sending an OTP from a single sign-in screen, then use the matching system\'s OTP endpoints (`/auth/otp/*` for customers, `/partner/auth/*` for kitchens). Reveals whether a number is registered, so it is rate limited to 10 lookups per number and 30 per IP per 10 minutes. Deleted accounts are reported as absent; banned/suspended ones set `isBlocked`.',
+  })
+  @ApiBody({ type: IdentifyDto })
+  @ApiEnvelope(IdentifyResultDto, { description: 'Lookup result' })
+  @ApiEnvelopeError(400, 'Not a valid Indian mobile number')
+  @ApiEnvelopeError(429, 'Too many lookups — wait before retrying')
+  async identify(@Body() dto: IdentifyDto, @ClientIp() ip: string) {
+    const result = await this.authService.identify(dto.phone, ip);
+    return { message: 'Identified', data: result };
   }
 
   // ──────────────────────────────────────────────────────────────────────────
