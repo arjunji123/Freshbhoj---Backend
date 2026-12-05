@@ -55,6 +55,43 @@ export class ReelsService {
   // FEED
   // ──────────────────────────────────────────────────────────────────────────
 
+  /**
+   * Free-text reel search. Every word the user types has to match *something* about the reel — its
+   * caption, a hashtag, the kitchen's name or @username, or the dish it sells (name, description,
+   * cuisine) — so "butter chicken sharma" narrows down instead of widening. Hashtags match partially
+   * too (`butter` finds `#butterchicken`), which Prisma's array filters can't do, hence the raw lookup.
+   */
+  private async searchWhere(q?: string): Promise<Prisma.ReelWhereInput> {
+    const terms = (q ?? '')
+      .replace(/#/g, ' ')
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length > 0)
+      .slice(0, 6);
+    if (!terms.length) return {};
+
+    const perTerm = await Promise.all(
+      terms.map(async (term) => {
+        const tagRows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM reels
+          WHERE EXISTS (SELECT 1 FROM unnest(hashtags) AS h WHERE h ILIKE ${`%${term}%`})`;
+        const contains = { contains: term, mode: 'insensitive' as const };
+        return {
+          OR: [
+            { id: { in: tagRows.map((r) => r.id) } },
+            { caption: contains },
+            { kitchen: { name: contains } },
+            { kitchen: { username: contains } },
+            { meal: { name: contains } },
+            { meal: { description: contains } },
+            { meal: { cuisine: { name: contains } } },
+          ],
+        } satisfies Prisma.ReelWhereInput;
+      }),
+    );
+    return { AND: perTerm };
+  }
+
   async getFeed(query: ReelFeedQueryDto, userId?: string): Promise<Paginated<any>> {
     const page = query.page ?? 1;
     const limit = query.limit ?? 10;
@@ -65,13 +102,7 @@ export class ReelsService {
       kitchen: { status: 'ACTIVE' },
       ...(query.kitchenId && { kitchenId: query.kitchenId }),
       ...(query.cuisineId && { meal: { cuisineId: query.cuisineId } }),
-      ...(query.q && {
-        OR: [
-          { caption: { contains: query.q, mode: 'insensitive' } },
-          { hashtags: { has: query.q.replace(/^#/, '') } },
-          { kitchen: { name: { contains: query.q, mode: 'insensitive' } } },
-        ],
-      }),
+      ...(await this.searchWhere(query.q)),
     };
 
     if (query.feed === ReelFeedType.FOLLOWING) {

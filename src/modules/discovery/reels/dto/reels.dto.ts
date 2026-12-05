@@ -29,7 +29,7 @@ export class ReelFeedQueryDto extends PaginationQueryDto {
   @IsUUID()
   cuisineId?: string;
 
-  @ApiPropertyOptional({ example: 'tandoori', description: 'Search captions and hashtags' })
+  @ApiPropertyOptional({ example: 'tandoori', description: 'Search captions, hashtags, kitchen names / usernames and dish names' })
   @IsOptional()
   @IsString()
   q?: string;
