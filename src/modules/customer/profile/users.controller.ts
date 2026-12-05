@@ -68,7 +68,7 @@ export class UsersController {
       properties: {
         fullName: { type: 'string', example: 'Rahul Sharma', description: 'Full name' },
         email: { type: 'string', example: 'rahul@example.com', description: 'Optional email' },
-        profileImage: { type: 'string', format: 'binary', description: 'Optional profile picture (JPG/PNG, max 5MB)' },
+        profileImage: { type: 'string', format: 'binary', description: 'Optional profile picture (JPG, PNG, WEBP, HEIC, max 5MB)' },
       },
       required: ['fullName'],
     },
@@ -80,12 +80,12 @@ export class UsersController {
     FileInterceptor('profileImage', {
       limits: { fileSize: 5 * 1024 * 1024 }, // 5MB max
       fileFilter: (req, file, cb) => {
-        const allowed = ['.jpg', '.jpeg', '.png', '.webp'];
+        const allowed = ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif'];
         const ext = path.extname(file.originalname).toLowerCase();
         if (allowed.includes(ext)) {
           cb(null, true);
         } else {
-          cb(new BadRequestException('Only JPG, PNG, WEBP images are allowed'), false);
+          cb(new BadRequestException('Only JPG, PNG, WEBP, HEIC images are allowed'), false);
         }
       },
     }),
@@ -128,7 +128,7 @@ export class UsersController {
     schema: {
       type: 'object',
       properties: {
-        profileImage: { type: 'string', format: 'binary', description: 'Profile picture (JPG/PNG, max 5MB)' },
+        profileImage: { type: 'string', format: 'binary', description: 'Profile picture (JPG, PNG, WEBP, HEIC, max 5MB)' },
       },
       required: ['profileImage'],
     },
@@ -138,7 +138,7 @@ export class UsersController {
     FileInterceptor('profileImage', {
       limits: { fileSize: 5 * 1024 * 1024 },
       fileFilter: (req, file, cb) => {
-        const allowed = ['.jpg', '.jpeg', '.png', '.webp'];
+        const allowed = ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif'];
         const ext = path.extname(file.originalname).toLowerCase();
         cb(allowed.includes(ext) ? null : new BadRequestException('Invalid file type'), allowed.includes(ext));
       },

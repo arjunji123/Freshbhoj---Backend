@@ -30,4 +30,16 @@ export class UnreadCountDto {
 
 export class MarkReadResultDto {
   @ApiProperty() readAt: Date;
+  @ApiPropertyOptional({ enum: NOTIFICATION_CATEGORIES, nullable: true, description: 'The category that was marked read, null for read-all' })
+  category?: string | null;
+  @ApiPropertyOptional({ description: 'Unread count across all categories after this call' })
+  unreadCount?: number;
+  @ApiPropertyOptional({ nullable: true, description: 'Unread count for `category` after this call (null when no category)' })
+  categoryUnreadCount?: number | null;
+  @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'number' }, description: 'Unread count per category' })
+  unreadByCategory?: Record<string, number>;
+}
+
+export class MarkOneReadResultDto extends MarkReadResultDto {
+  @ApiProperty({ example: 'order-event:3f2c...' }) notificationId: string;
 }

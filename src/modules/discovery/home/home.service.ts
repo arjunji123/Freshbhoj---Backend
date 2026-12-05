@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { GoalTag, MealSlot } from '@prisma/client';
+import { GoalTag, HomeBannerPlacement, MealSlot } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CatalogService } from '../catalog/catalog.service';
 import { OrdersService } from '../../customer/orders/orders.service';
@@ -24,10 +24,14 @@ export class HomeService {
     // Newly-joined kitchens and the recommended meal feed each have their own
     // dedicated queries on the client (`useKitchens`, `useMealFeed`), so this
     // aggregated payload only computes what nothing else already fetches.
-    const [categories, trendingReels, activeOrders] = await Promise.all([
+    const city = userId
+      ? (await this.prisma.user.findUnique({ where: { id: userId }, select: { city: true } }))?.city ?? undefined
+      : undefined;
+    const [categories, trendingReels, activeOrders, banners] = await Promise.all([
       this.catalogService.getCategories(),
       this.reelsService.getFeed({ page: 1, limit: 6, feed: ReelFeedType.TRENDING }, userId),
       userId ? this.ordersService.findActive(userId) : Promise.resolve([]),
+      this.getBanners(undefined, city),
     ]);
 
     return {
@@ -38,7 +42,29 @@ export class HomeService {
       categories,
       trendingReels: trendingReels.items,
       activeOrders,
+      banners,
     };
+  }
+
+  /** Active, in-window promo banners (city null = everywhere), in display order. */
+  async getBanners(placement?: HomeBannerPlacement, city?: string) {
+    const now = new Date();
+    return this.prisma.homeBanner.findMany({
+      where: {
+        isActive: true,
+        ...(placement ? { placement } : {}),
+        AND: [
+          { OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
+          { OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
+          { OR: [{ city: null }, ...(city ? [{ city: { equals: city, mode: 'insensitive' as const } }] : [])] },
+        ],
+      },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+      select: {
+        id: true, title: true, subtitle: true, imageUrl: true, gradientFrom: true, gradientTo: true,
+        ctaLabel: true, ctaType: true, ctaTarget: true, placement: true, sortOrder: true,
+      },
+    });
   }
 
   /** Search suggestions shown before the user has typed anything. */

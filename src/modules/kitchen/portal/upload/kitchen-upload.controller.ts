@@ -19,7 +19,7 @@ import { ApiEnvelope, ApiEnvelopeError } from '../../../../common/decorators/api
 import { KitchenUploadDto, KitchenUploadPurpose } from './dto/kitchen-upload.dto';
 import { KitchenUploadResultDto } from './dto/kitchen-upload.response.dto';
 
-const ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.mp4', '.mov', '.webm', '.pdf'];
+const ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif', '.mp4', '.mov', '.webm', '.pdf'];
 
 /**
  * One shared upload endpoint for every kitchen media need — menu photos, story
@@ -63,7 +63,7 @@ export class KitchenUploadController {
         } else {
           cb(
             new BadRequestException(
-              'Only JPG, PNG, WEBP images, MP4, MOV, WEBM videos, or PDF documents are allowed',
+              'Only JPG, PNG, WEBP, HEIC images, MP4, MOV, WEBM videos, or PDF documents are allowed',
             ),
             false,
           );

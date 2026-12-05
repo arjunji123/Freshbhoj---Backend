@@ -81,6 +81,8 @@ model User {
   referredBy       User?             @relation("Referrals", fields: [referredById], references: [id], onDelete: SetNull)
   referrals        User[]            @relation("Referrals")
   coinTransactions CoinTransaction[]
+  notificationReads         CustomerNotificationRead[]
+  notificationCategoryReads CustomerNotificationCategoryRead[]
 
   // Relations
   refreshTokens RefreshToken[]
@@ -2011,4 +2013,77 @@ model RateLimitBucket {
 
   @@index([expiresAt])
   @@map("rate_limit_buckets")
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CUSTOMER NOTIFICATION READ STATE (per-item + per-category)
+// The inbox is derived (see CustomerNotificationsService); these only record
+// what the user marked read beyond the global User.notificationsReadAt marker.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model CustomerNotificationRead {
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Inbox item id, e.g. `order-event:<uuid>`
+  notificationId String
+  readAt         DateTime @default(now())
+
+  @@id([userId, notificationId])
+  @@map("customer_notification_reads")
+}
+
+model CustomerNotificationCategoryRead {
+  userId   String
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// ORDER | SUBSCRIPTION | WALLET
+  category String
+  readAt   DateTime
+
+  @@id([userId, category])
+  @@map("customer_notification_category_reads")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HOME PROMO BANNERS
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum HomeBannerCtaType {
+  ROUTE
+  MEAL
+  KITCHEN
+  CATEGORY
+  URL
+  BHOJ_FIT
+  SUBSCRIPTIONS
+}
+
+enum HomeBannerPlacement {
+  HOME_TOP
+  HOME_MID
+}
+
+model HomeBanner {
+  id            String              @id @default(uuid())
+  title         String
+  subtitle      String?
+  imageUrl      String?
+  /// Gradient start/end colour tokens or hex values, e.g. "#1F8A4C"
+  gradientFrom  String?
+  gradientTo    String?
+  ctaLabel      String?
+  ctaType       HomeBannerCtaType?
+  ctaTarget     String?
+  placement     HomeBannerPlacement @default(HOME_TOP)
+  /// null = shown in every city
+  city          String?
+  startsAt      DateTime?
+  endsAt        DateTime?
+  isActive      Boolean             @default(true)
+  sortOrder     Int                 @default(0)
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  @@index([isActive, placement, sortOrder])
+  @@map("home_banners")
 }

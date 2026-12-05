@@ -4,6 +4,20 @@ import { GoalTagDto, MealCategoryDto } from '../../catalog/dto/catalog.response.
 import { ReelDto } from '../../reels/dto/reels.response.dto';
 import { OrderDetailDto } from '../../../customer/orders/dto/orders.response.dto';
 
+export class HomeBannerDto {
+  @ApiProperty() id: string;
+  @ApiProperty() title: string;
+  @ApiProperty({ nullable: true }) subtitle: string | null;
+  @ApiProperty({ nullable: true }) imageUrl: string | null;
+  @ApiProperty({ nullable: true, example: '#1F8A4C' }) gradientFrom: string | null;
+  @ApiProperty({ nullable: true, example: '#0F5C32' }) gradientTo: string | null;
+  @ApiProperty({ nullable: true }) ctaLabel: string | null;
+  @ApiProperty({ nullable: true, enum: ['ROUTE', 'MEAL', 'KITCHEN', 'CATEGORY', 'URL', 'BHOJ_FIT', 'SUBSCRIPTIONS'] }) ctaType: string | null;
+  @ApiProperty({ nullable: true, description: 'Route name, meal/kitchen id, category slug or URL, depending on ctaType' }) ctaTarget: string | null;
+  @ApiProperty({ enum: ['HOME_TOP', 'HOME_MID'] }) placement: string;
+  @ApiProperty() sortOrder: number;
+}
+
 export class HomeFeedDto {
   @ApiProperty({ example: 'Good afternoon', description: 'Time-of-day greeting in IST' })
   greeting: string;
@@ -29,6 +43,9 @@ export class HomeFeedDto {
     description: 'Orders in flight, for the Home strip. Empty when signed out.',
   })
   activeOrders: OrderDetailDto[];
+
+  @ApiProperty({ type: [HomeBannerDto], description: 'Active promo banners (all placements), in display order' })
+  banners: HomeBannerDto[];
 }
 
 export class PopularKitchenDto {

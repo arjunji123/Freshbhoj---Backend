@@ -18,3 +18,10 @@ export class UnreadCountQueryDto {
   @IsIn(NOTIFICATION_CATEGORIES)
   category?: CustomerNotificationCategory;
 }
+
+export class MarkAllReadDto {
+  @ApiPropertyOptional({ enum: NOTIFICATION_CATEGORIES, description: 'Mark only this category read (omit for everything)' })
+  @IsOptional()
+  @IsIn(NOTIFICATION_CATEGORIES)
+  category?: CustomerNotificationCategory;
+}

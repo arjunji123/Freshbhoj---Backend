@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { CoinTransactionReason } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { PRICING } from '../../../common/utils/pricing';
+import { buildPageMeta } from '../../../common/dto/pagination.dto';
 
 /** Coins credited to the person whose code was used. */
 export const REFERRER_BONUS_COINS = 100;
@@ -75,6 +76,86 @@ export class ReferralService {
       referrerBonusCoins: REFERRER_BONUS_COINS,
       refereeBonusCoins: REFEREE_BONUS_COINS,
     };
+  }
+
+  /**
+   * Friends who redeemed this user's code, newest first, with the coins the
+   * referrer earned for each. Coin rows carry no link to the friend, but both
+   * rows of a redemption are written in one transaction, so each friend's
+   * REFERRAL_REFEREE_BONUS row and the referrer's matching
+   * REFERRAL_REFERRER_BONUS row are within moments of each other - we pair them
+   * on that. A friend with no matching reward row is reported JOINED / 0 coins.
+   */
+  async getHistory(userId: string, page = 1, limit = 20) {
+    const where = { referredById: userId };
+    const [friends, totalFriends, rewardRows] = await Promise.all([
+      this.prisma.user.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+        select: {
+          id: true,
+          fullName: true,
+          createdAt: true,
+          coinTransactions: {
+            where: { reason: CoinTransactionReason.REFERRAL_REFEREE_BONUS },
+            orderBy: { createdAt: 'asc' },
+            take: 1,
+            select: { createdAt: true },
+          },
+        },
+      }),
+      this.prisma.user.count({ where }),
+      this.prisma.coinTransaction.findMany({
+        where: { userId, reason: CoinTransactionReason.REFERRAL_REFERRER_BONUS },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true, amount: true, createdAt: true },
+      }),
+    ]);
+
+    const totalCoinsEarned = rewardRows.reduce((sum, r) => sum + r.amount, 0);
+    const used = new Set<string>();
+    const MATCH_WINDOW_MS = 60_000;
+
+    const items = friends.map((f) => {
+      const redeemedAt = f.coinTransactions[0]?.createdAt;
+      let reward: (typeof rewardRows)[number] | undefined;
+      if (redeemedAt) {
+        let best = Infinity;
+        for (const r of rewardRows) {
+          if (used.has(r.id)) continue;
+          const diff = Math.abs(r.createdAt.getTime() - redeemedAt.getTime());
+          if (diff <= MATCH_WINDOW_MS && diff < best) {
+            best = diff;
+            reward = r;
+          }
+        }
+        if (reward) used.add(reward.id);
+      }
+      return {
+        id: f.id,
+        name: this.maskName(f.fullName),
+        joinedAt: f.createdAt,
+        status: reward ? ('REWARDED' as const) : ('JOINED' as const),
+        coinsEarned: reward?.amount ?? 0,
+        rewardedAt: reward?.createdAt ?? null,
+      };
+    });
+
+    return {
+      items,
+      meta: buildPageMeta(page, limit, totalFriends),
+      totals: { friendsJoined: totalFriends, totalCoinsEarned },
+    };
+  }
+
+  /** "Priya Sharma" -> "Priya S."; single names and unnamed users stay non-identifying. */
+  private maskName(fullName: string | null): string {
+    const parts = (fullName ?? '').trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return 'A friend';
+    if (parts.length === 1) return parts[0];
+    return `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.`;
   }
 
   /** Redeems someone else's code — one-time per account, credits both sides. */

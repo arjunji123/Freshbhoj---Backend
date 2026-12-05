@@ -1,8 +1,14 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { OrderStatus, SubscriptionStatus } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { buildPageMeta } from '../../../common/dto/pagination.dto';
-import { CustomerNotificationCategory } from './dto/notifications.dto';
+import { CustomerNotificationCategory, NOTIFICATION_CATEGORIES } from './dto/notifications.dto';
+
+interface ReadState {
+  /** Per-category effective marker: later of the global and the category marker. */
+  threshold: Record<CustomerNotificationCategory, Date | null>;
+  readIds: Set<string>;
+}
 
 interface Entry {
   id: string;
@@ -19,6 +25,14 @@ interface Entry {
  * (no silent truncation); beyond it we say so instead of returning wrong pages.
  */
 const MAX_DEPTH = 10_000;
+
+/** Subscription entry id suffix -> the status it describes. */
+const SUB_STATES: Record<string, SubscriptionStatus> = {
+  active: SubscriptionStatus.ACTIVE,
+  paused: SubscriptionStatus.PAUSED,
+  rejected: SubscriptionStatus.REJECTED,
+  cancelled: SubscriptionStatus.CANCELLED,
+};
 
 /**
  * The customer notification inbox.
@@ -42,13 +56,13 @@ export class CustomerNotificationsService {
     }
     const wants = (c: CustomerNotificationCategory) => !category || category === c;
 
-    const [orderEvents, messages, wallet, subscriptions, counts, readAt] = await Promise.all([
+    const [orderEvents, messages, wallet, subscriptions, counts, state] = await Promise.all([
       wants('ORDER') ? this.orderEvents(userId, window) : [],
       wants('ORDER') ? this.kitchenMessages(userId, window) : [],
       wants('WALLET') ? this.walletCredits(userId, window) : [],
       wants('SUBSCRIPTION') ? this.subscriptionEvents(userId, window) : [],
       this.countsFor(userId, category),
-      this.readMarker(userId),
+      this.readState(userId),
     ]);
 
     const merged = [...orderEvents, ...messages, ...wallet, ...subscriptions].sort(
@@ -57,7 +71,7 @@ export class CustomerNotificationsService {
     const start = (page - 1) * limit;
 
     return {
-      items: merged.slice(start, start + limit).map((e) => ({ ...e, isRead: this.isRead(e.createdAt, readAt) })),
+      items: merged.slice(start, start + limit).map((e) => ({ ...e, isRead: this.isRead(e, state) })),
       meta: buildPageMeta(page, limit, counts.total),
       unreadCount: counts.unread,
     };
@@ -68,10 +82,90 @@ export class CustomerNotificationsService {
     return { unreadCount: unread };
   }
 
-  async markAllRead(userId: string) {
+  /**
+   * Without `category`: moves the global read marker (everything currently in
+   * the inbox becomes read) - unchanged behaviour. With `category`: only that
+   * category's marker moves.
+   */
+  async markAllRead(userId: string, category?: CustomerNotificationCategory) {
     const readAt = new Date();
-    await this.prisma.user.update({ where: { id: userId }, data: { notificationsReadAt: readAt } });
-    return { readAt };
+    if (category) {
+      await this.prisma.customerNotificationCategoryRead.upsert({
+        where: { userId_category: { userId, category } },
+        create: { userId, category, readAt },
+        update: { readAt },
+      });
+    } else {
+      await this.prisma.user.update({ where: { id: userId }, data: { notificationsReadAt: readAt } });
+    }
+    const unread = await this.unreadSummary(userId, category);
+    return { readAt, category: category ?? null, ...unread };
+  }
+
+  /** Marks a single inbox item read. Idempotent; 404 unless it belongs to the caller. */
+  async markRead(userId: string, notificationId: string) {
+    const category = await this.resolveOwnedCategory(userId, notificationId);
+    if (!category) throw new NotFoundException('Notification not found');
+
+    const existing = await this.prisma.customerNotificationRead.findUnique({
+      where: { userId_notificationId: { userId, notificationId } },
+    });
+    const readAt = existing?.readAt ?? new Date();
+    if (!existing) {
+      await this.prisma.customerNotificationRead.createMany({
+        data: [{ userId, notificationId, readAt }],
+        skipDuplicates: true,
+      });
+    }
+    const unread = await this.unreadSummary(userId, category);
+    return { notificationId, category, readAt, ...unread };
+  }
+
+  private async unreadSummary(userId: string, category?: CustomerNotificationCategory) {
+    const [overall, perCategory] = await Promise.all([
+      this.countsFor(userId),
+      Promise.all(NOTIFICATION_CATEGORIES.map(async (c) => [c, (await this.countsFor(userId, c)).unread] as const)),
+    ]);
+    return {
+      unreadCount: overall.unread,
+      categoryUnreadCount: category ? (perCategory.find(([c]) => c === category)?.[1] ?? 0) : null,
+      unreadByCategory: Object.fromEntries(perCategory) as Record<string, number>,
+    };
+  }
+
+  /** Confirms the id's source row exists and is the caller's; returns its category. */
+  private async resolveOwnedCategory(userId: string, id: string): Promise<CustomerNotificationCategory | null> {
+    const idx = id.indexOf(':');
+    if (idx < 1) return null;
+    const kind = id.slice(0, idx);
+    const rest = id.slice(idx + 1);
+    switch (kind) {
+      case 'order-event':
+        return (await this.prisma.orderStatusEvent.count({
+          where: { id: rest, order: { userId }, status: { not: OrderStatus.PENDING_PAYMENT } },
+        }))
+          ? 'ORDER'
+          : null;
+      case 'order-message':
+        return (await this.prisma.orderMessage.count({ where: { id: rest, sender: 'KITCHEN', order: { userId } } }))
+          ? 'ORDER'
+          : null;
+      case 'wallet-transaction':
+        return (await this.prisma.customerWalletTransaction.count({
+          where: { id: rest, wallet: { userId }, type: 'CREDIT' },
+        }))
+          ? 'WALLET'
+          : null;
+      case 'subscription': {
+        const [subId, state] = rest.split(':');
+        if (!subId || !SUB_STATES[state]) return null;
+        return (await this.prisma.subscription.count({ where: { id: subId, userId, status: SUB_STATES[state] } }))
+          ? 'SUBSCRIPTION'
+          : null;
+      }
+      default:
+        return null;
+    }
   }
 
   // ── Sources ────────────────────────────────────────────────────────────────
@@ -219,9 +313,11 @@ export class CustomerNotificationsService {
   // ── Counts / read state ────────────────────────────────────────────────────
 
   private async countsFor(userId: string, category?: CustomerNotificationCategory) {
-    const readAt = await this.readMarker(userId);
-    const unreadAfter = readAt ? { gt: readAt } : undefined;
+    const state = await this.readState(userId);
     const wants = (c: CustomerNotificationCategory) => !category || category === c;
+    const after = (c: CustomerNotificationCategory) => (state.threshold[c] ? { gt: state.threshold[c]! } : undefined);
+    const idsOf = (prefix: string) =>
+      [...state.readIds].filter((i) => i.startsWith(prefix)).map((i) => i.slice(prefix.length));
 
     const orderEventWhere = { order: { userId }, status: { not: OrderStatus.PENDING_PAYMENT } };
     const messageWhere = { sender: 'KITCHEN' as const, order: { userId } };
@@ -234,25 +330,46 @@ export class CustomerNotificationsService {
       wants('WALLET') ? this.prisma.customerWalletTransaction.count({ where: walletWhere }) : 0,
       wants('SUBSCRIPTION') ? this.prisma.subscription.count({ where: subWhere }) : 0,
     ]);
+
+    // Per-item reads of subscription entries: `subscription:<id>:<state>`
+    const subRead = idsOf('subscription:')
+      .map((r) => r.split(':'))
+      .filter(([sid, st]) => sid && SUB_STATES[st])
+      .map(([sid, st]) => ({ id: sid, status: SUB_STATES[st] }));
+    const subTimeOr = (th: { gt: Date } | undefined) =>
+      th
+        ? [
+            { status: SubscriptionStatus.ACTIVE, approvedAt: th },
+            { status: SubscriptionStatus.PAUSED, pausedAt: th },
+            { status: SubscriptionStatus.CANCELLED, cancelledAt: th },
+            { status: SubscriptionStatus.REJECTED, updatedAt: th },
+          ]
+        : [{ status: { not: SubscriptionStatus.PENDING } }];
+
     const unread = await Promise.all([
-      wants('ORDER') ? this.prisma.orderStatusEvent.count({ where: { ...orderEventWhere, createdAt: unreadAfter } }) : 0,
-      wants('ORDER') ? this.prisma.orderMessage.count({ where: { ...messageWhere, createdAt: unreadAfter } }) : 0,
-      wants('WALLET') ? this.prisma.customerWalletTransaction.count({ where: { ...walletWhere, createdAt: unreadAfter } }) : 0,
-      !wants('SUBSCRIPTION')
-        ? 0
-        : unreadAfter
-          ? this.prisma.subscription.count({
-              where: {
-                userId,
-                OR: [
-                  { status: SubscriptionStatus.ACTIVE, approvedAt: unreadAfter },
-                  { status: SubscriptionStatus.PAUSED, pausedAt: unreadAfter },
-                  { status: SubscriptionStatus.CANCELLED, cancelledAt: unreadAfter },
-                  { status: SubscriptionStatus.REJECTED, updatedAt: unreadAfter },
-                ],
-              },
-            })
-          : this.prisma.subscription.count({ where: subWhere }),
+      wants('ORDER')
+        ? this.prisma.orderStatusEvent.count({
+            where: { ...orderEventWhere, createdAt: after('ORDER'), id: { notIn: idsOf('order-event:') } },
+          })
+        : 0,
+      wants('ORDER')
+        ? this.prisma.orderMessage.count({
+            where: { ...messageWhere, createdAt: after('ORDER'), id: { notIn: idsOf('order-message:') } },
+          })
+        : 0,
+      wants('WALLET')
+        ? this.prisma.customerWalletTransaction.count({
+            where: { ...walletWhere, createdAt: after('WALLET'), id: { notIn: idsOf('wallet-transaction:') } },
+          })
+        : 0,
+      wants('SUBSCRIPTION')
+        ? this.prisma.subscription.count({
+            where: {
+              userId,
+              AND: [{ OR: subTimeOr(after('SUBSCRIPTION')) }, ...subRead.map((r) => ({ NOT: r }))],
+            },
+          })
+        : 0,
     ]);
 
     return {
@@ -261,13 +378,24 @@ export class CustomerNotificationsService {
     };
   }
 
-  private async readMarker(userId: string): Promise<Date | null> {
-    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { notificationsReadAt: true } });
-    return user?.notificationsReadAt ?? null;
+  private async readState(userId: string): Promise<ReadState> {
+    const [user, cats, reads] = await Promise.all([
+      this.prisma.user.findUnique({ where: { id: userId }, select: { notificationsReadAt: true } }),
+      this.prisma.customerNotificationCategoryRead.findMany({ where: { userId } }),
+      this.prisma.customerNotificationRead.findMany({ where: { userId }, select: { notificationId: true } }),
+    ]);
+    const global = user?.notificationsReadAt ?? null;
+    const threshold = {} as Record<CustomerNotificationCategory, Date | null>;
+    for (const c of NOTIFICATION_CATEGORIES) {
+      const cat = cats.find((r) => r.category === c)?.readAt ?? null;
+      threshold[c] = global && cat ? (global > cat ? global : cat) : (global ?? cat);
+    }
+    return { threshold, readIds: new Set(reads.map((r) => r.notificationId)) };
   }
 
-  private isRead(createdAt: Date, readAt: Date | null): boolean {
-    return readAt !== null && createdAt.getTime() <= readAt.getTime();
+  private isRead(e: Entry, state: ReadState): boolean {
+    const th = state.threshold[e.category];
+    return (th !== null && e.createdAt.getTime() <= th.getTime()) || state.readIds.has(e.id);
   }
 
   private orderCopy(status: OrderStatus, orderNumber: string, kitchen: string, note: string | null) {
