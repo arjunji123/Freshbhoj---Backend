@@ -2,6 +2,10 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
 
+// `functions` in vercel.json cannot be combined with `builds`, so the longer
+// timeout (AI draft / Bhoju replies can take 5-20s) is set on the function itself.
+export const config = { maxDuration: 30 };
+
 let appInstance: any;
 
 export default async function bootstrap(req: any, res: any) {

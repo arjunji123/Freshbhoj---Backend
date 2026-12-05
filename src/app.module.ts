@@ -62,6 +62,7 @@ import { PremiumModule } from './modules/kitchen/portal/premium/premium.module';
 import { CouponsModule } from './modules/platform/coupons/coupons.module';
 import { SupportModule } from './modules/platform/support/support.module';
 import { PublicConfigModule } from './modules/platform/config/public-config.module';
+import { BhojuModule } from './modules/platform/bhoju/bhoju.module';
 import { ReferralModule } from './modules/platform/referral/referral.module';
 import { WebWaitlistModule } from './modules/platform/web-waitlist/web-waitlist.module';
 import { LegalModule } from './modules/platform/legal/legal.module';
@@ -110,6 +111,7 @@ import geminiConfig from './config/gemini.config';
     CustomerNotificationsModule,
     SupportModule,
     PublicConfigModule,
+    BhojuModule,
     LegalModule,
     ReferralModule,
     // HomeModule aggregates the modules above, so it is registered last.

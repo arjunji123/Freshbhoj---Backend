@@ -261,6 +261,21 @@ Errors: `404` unknown/removed meal, `400 CART_KITCHEN_CONFLICT` for items from t
 
 `GET /kitchens` (public) returns only `ACTIVE` (approved) kitchens: `{ id, slug, name, tagline, logoUrl, coverImage, isVerified, rating|null, ratingCount, followerCount, specialities[], kitchenType, locality, city, prepTimeMins, openingHours, isOpenNow, signatureDish|null }` - use it for the website "Near you" rail (`?city=&locality=&sortBy=`).
 
+## Bhoju assistant - `POST /bhoju/chat` (public, no auth)
+
+Customer-facing food buddy (website-parity tone: food + FreshBhoj only, never invents prices/offers/order status, 2-3 short sentences, Hinglish if the user writes Hinglish). A customer JWT is ignored; none is needed.
+
+Body: `{ "message": string (1..500, trimmed), "history"?: [{ "role": "user"|"bhoju", "text": string }] (last 6 used), "city"?: string (<=60, restricts dish suggestions to that kitchen city) }`. Unknown fields are rejected (400).
+
+```json
+{ "success": true, "statusCode": 200, "message": "Bhoju replied",
+  "data": { "reply": "...", "source": "AI", "suggestions": ["High-protein dishes", "Light dinner ideas", "What is the delivery fee?"] } }
+```
+
+- `source`: `AI` (Gemini) or `TEMPLATE` (deterministic reply, used when GEMINI_API_KEY is missing, quota/error, or the 15s timeout). It never returns 5xx for AI problems. `suggestions` is always 2-3 short chips.
+- Grounding: food queries (protein, dal, light/dinner, "under 500 kcal", veg/non-veg, dish names) look up real meals (`isAvailable`, kitchen `ACTIVE`, max 5) and Gemini may recommend only those; if none match, Bhoju says so. Facts (delivery fee, free-delivery threshold, tax, COD-only while `PAYMENTS_ENABLED` is false, support contact) come from server config.
+- Errors: `400` validation (empty/whitespace message, over 500 chars, bad history role); `429 { code: "RATE_LIMITED", retryAfterSeconds }` at 10 messages/min and 60/hour per IP.
+
 ## Payments gate
 
 `PAYMENTS_ENABLED` (default off). Until it is `true`, no client call can mark anything paid: `UPI`/`CARD`/`WALLET` orders and subscriptions,
