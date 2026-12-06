@@ -357,6 +357,10 @@ model Kitchen {
   /// Curated demo kitchen (see prisma/seed-demo.ts). Hidden from every public/customer
   /// surface unless env SHOW_DEMO_DATA=true — use `activeKitchenWhere()` (common/utils/demo.ts).
   isDemo      Boolean       @default(false)
+  /// State captured when an admin suspends the kitchen, so unsuspend restores exactly that
+  /// (e.g. a PAUSED kitchen stays PAUSED). Null for kitchens suspended before this existed.
+  preSuspendStatus    KitchenStatus?
+  preSuspendAccepting Boolean?
 
   // Trust / quality signals
   fssaiLicense  String?

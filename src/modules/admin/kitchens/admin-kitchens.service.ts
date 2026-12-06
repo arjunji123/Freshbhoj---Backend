@@ -304,6 +304,7 @@ export class AdminKitchensService {
       where: { id },
       select: {
         id: true, name: true, slug: true, status: true, isVerified: true, isAcceptingOrders: true, accountId: true,
+        preSuspendStatus: true, preSuspendAccepting: true,
         account: { select: { id: true, status: true, approvedAt: true, submittedAt: true, onboardingStep: true } },
       },
     });
@@ -361,7 +362,11 @@ export class AdminKitchensService {
     if (k.status === 'SUSPENDED') this.conflict('Kitchen is already SUSPENDED.');
     if (k.account?.status === 'DELETED') this.conflict('The partner account was deleted by the partner; nothing to suspend.');
     await this.prisma.$transaction([
-      this.prisma.kitchen.update({ where: { id }, data: { status: 'SUSPENDED', isAcceptingOrders: false } }),
+      this.prisma.kitchen.update({
+        where: { id },
+        // Remember what the kitchen was (ACTIVE/PAUSED/PENDING + accepting flag) so unsuspend restores it.
+        data: { status: 'SUSPENDED', isAcceptingOrders: false, preSuspendStatus: k.status, preSuspendAccepting: k.isAcceptingOrders },
+      }),
       ...(k.account
         ? [
             this.prisma.kitchenAccount.update({ where: { id: k.account.id }, data: { status: 'SUSPENDED' } }),
@@ -386,11 +391,30 @@ export class AdminKitchensService {
     await this.prisma.$transaction([
       this.prisma.kitchen.update({
         where: { id },
-        data: approved ? { status: 'ACTIVE', isAcceptingOrders: true } : { status: 'PENDING', isAcceptingOrders: false },
+        data: {
+          ...this.restoredState(k, approved),
+          preSuspendStatus: null,
+          preSuspendAccepting: null,
+        },
       }),
       ...(k.account ? [this.prisma.kitchenAccount.update({ where: { id: k.account.id }, data: { status: accountStatus } })] : []),
     ]);
     return this.summary(id);
+  }
+
+  /**
+   * Kitchen state after unsuspend. Uses the state captured at suspension; kitchens suspended before
+   * that was recorded fall back to the approval trail (approved -> ACTIVE, else PENDING).
+   */
+  private restoredState(
+    k: { preSuspendStatus: KitchenStatus | null; preSuspendAccepting: boolean | null },
+    approved: boolean,
+  ): { status: KitchenStatus; isAcceptingOrders: boolean } {
+    if (k.preSuspendStatus && k.preSuspendStatus !== 'SUSPENDED') {
+      const status: KitchenStatus = approved || k.preSuspendStatus === 'PENDING' ? k.preSuspendStatus : 'PENDING';
+      return { status, isAcceptingOrders: status === 'ACTIVE' ? (k.preSuspendAccepting ?? true) : false };
+    }
+    return approved ? { status: 'ACTIVE', isAcceptingOrders: true } : { status: 'PENDING', isAcceptingOrders: false };
   }
 
   async setVerified(id: string, isVerified: boolean) {

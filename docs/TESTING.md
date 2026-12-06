@@ -147,3 +147,10 @@ Behaviours worth a product decision (not changed):
 - Unsuspending a kitchen always restores ACTIVE even if it had been PAUSED before.
 - Refresh tokens issued before the jti change keep the old weak bcrypt compare until they expire (expiry window only).
 - `/customer/wallet` endpoints ignore stray query parameters instead of rejecting them.
+
+## Kitchen suspend / unsuspend
+
+`POST /admin/kitchens/:id/suspend` records the kitchen's state (`preSuspendStatus`, `preSuspendAccepting`) and
+`unsuspend` restores exactly that (a PAUSED kitchen stays PAUSED; a kitchen that had orders switched off stays
+off). Kitchens suspended before migration `20261209000000_add_kitchen_pre_suspend_state` fall back to the old rule
+(approved -> ACTIVE, else PENDING). Covered in `test/partner-onboarding.e2e-spec.ts`.

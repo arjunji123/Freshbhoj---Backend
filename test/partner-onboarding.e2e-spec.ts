@@ -181,6 +181,37 @@ describe('kitchen partner auth + onboarding -> approval -> suspension', () => {
       expect((await api.post(`/admin/kitchens/${k.kitchenId}/unsuspend`, { token: admin })).status).toBe(409);
     });
 
+    it('unsuspend restores the exact pre-suspension state (a PAUSED kitchen stays PAUSED)', async () => {
+      const k = await createLiveKitchen(api, admin);
+      // PAUSED -> suspend -> unsuspend -> still PAUSED (hidden), not silently re-activated
+      expect((await api.post(`/admin/kitchens/${k.kitchenId}/deactivate`, { token: admin, body: {} })).status).toBeLessThan(300);
+      expect((await api.post(`/admin/kitchens/${k.kitchenId}/suspend`, { token: admin, body: { reason: 'Paused then suspended' } })).status).toBeLessThan(300);
+      const un = await api.post(`/admin/kitchens/${k.kitchenId}/unsuspend`, { token: admin });
+      expect(un.status).toBeLessThan(300);
+      expect(un.data.status).toBe('PAUSED');
+      expect((await api.get(`/kitchens/${k.kitchenId}`)).status).toBe(404);
+      // admin can then activate it normally
+      expect((await api.post(`/admin/kitchens/${k.kitchenId}/activate`, { token: admin })).status).toBeLessThan(300);
+      expect((await api.get(`/kitchens/${k.kitchenId}`)).status).toBe(200);
+
+      // ACTIVE and not accepting orders -> suspend -> unsuspend -> ACTIVE and still not accepting
+      const k2 = await createLiveKitchen(api, admin);
+      expect((await api.patch('/partner/kitchen/accepting-orders', { token: k2.token, body: { isAcceptingOrders: false } })).status).toBeLessThan(300);
+      expect((await api.post(`/admin/kitchens/${k2.kitchenId}/suspend`, { token: admin, body: { reason: 'Accepting was off' } })).status).toBeLessThan(300);
+      const un2 = await api.post(`/admin/kitchens/${k2.kitchenId}/unsuspend`, { token: admin });
+      expect(un2.status).toBeLessThan(300);
+      const d2 = un2;
+      expect(d2.data.status).toBe('ACTIVE');
+      expect(d2.data.isAcceptingOrders).toBe(false);
+
+      // a normal ACTIVE + accepting kitchen comes back accepting
+      const k3 = await createLiveKitchen(api, admin);
+      await api.post(`/admin/kitchens/${k3.kitchenId}/suspend`, { token: admin, body: { reason: 'Normal suspension' } });
+      const d3 = await api.post(`/admin/kitchens/${k3.kitchenId}/unsuspend`, { token: admin });
+      expect(d3.data.status).toBe('ACTIVE');
+      expect(d3.data.isAcceptingOrders).toBe(true);
+    });
+
     it('reject sends the partner back to onboarding; they can fix and resubmit; reject needs a reason', async () => {
       const k = await createSubmittedKitchen(api);
       expect((await api.post(`/admin/kitchens/${k.kitchenId}/reject`, { token: admin, body: {} })).status).toBe(400);
