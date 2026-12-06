@@ -10,7 +10,7 @@ import { IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 
  *   }
  */
 export class AdminListQueryDto {
-  @IsOptional() @Type(() => Number) @IsInt() @Min(1)
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(1000000)
   page?: number = 1;
 
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100)

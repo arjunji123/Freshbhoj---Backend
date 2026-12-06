@@ -42,9 +42,8 @@ export class SupportService {
 
   /** Preferences row is created lazily on first read. */
   async getNotificationPreferences(userId: string) {
-    const existing = await this.prisma.notificationPreference.findUnique({ where: { userId } });
-    if (existing) return existing;
-    return this.prisma.notificationPreference.create({ data: { userId } });
+    // upsert: concurrent first reads must not race into a unique-constraint 409
+    return this.prisma.notificationPreference.upsert({ where: { userId }, update: {}, create: { userId } });
   }
 
   async updateNotificationPreferences(userId: string, dto: UpdateNotificationPreferencesDto) {

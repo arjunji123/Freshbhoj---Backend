@@ -65,3 +65,7 @@ if (q.format === 'csv') {
 }
 ```
 (`TransformInterceptor` passes `StreamableFile` through un-enveloped; cells are formula-injection-safe.)
+
+## Operations (`admin/ops/*`, in `catalog/admin-ops.ts`)
+- `GET|POST /admin/ops/areas`, `PATCH|DELETE /admin/ops/areas/:id` - serviceable areas (city/locality/PIN); list adds a per-city count, CSV export.
+- `GET|POST /admin/ops/delivery-partners`, `PATCH|DELETE .../:id` (delete refused when linked to orders: deactivate), `POST .../assign/:orderId {partnerId|null}`.
