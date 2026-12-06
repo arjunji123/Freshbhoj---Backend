@@ -214,6 +214,9 @@ export class OnboardingService {
       : [];
 
     if (dto.username !== undefined) {
+      // Malformed handle = 400 (client bug); taken handle = 409 (user can pick another).
+      const problem = usernameProblem(normalizeUsername(dto.username));
+      if (problem) throw new BadRequestException(problem);
       const check = await this.checkUsername(accountId, dto.username);
       if (!check.available) throw new ConflictException(check.reason ?? 'Username unavailable');
     } else if (!account.kitchen) {

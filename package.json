@@ -26,7 +26,16 @@
     "openapi:check": "ts-node -r tsconfig-paths/register scripts/check-openapi.ts",
     "openapi:export": "ts-node -r tsconfig-paths/register scripts/check-openapi.ts --write openapi.json",
     "smoke": "node scripts/smoke.mjs",
-    "smoke:partner": "node scripts/smoke-partner.mjs"
+    "smoke:partner": "node scripts/smoke-partner.mjs",
+    "test": "jest -c test/jest-e2e.json",
+    "test:e2e": "jest -c test/jest-e2e.json",
+    "test:unit": "jest -c test/jest-e2e.json --testRegex \".*\\.unit-spec\\.ts$\"",
+    "test:types": "tsc --noEmit -p test/tsconfig.json",
+    "test:smoke": "node scripts/run-smoke.mjs",
+    "test:leak": "node scripts/run-leak-matrix.mjs",
+    "test:db:setup": "node scripts/test-db.mjs setup",
+    "test:db:reset": "node scripts/test-db.mjs reset",
+    "test:all": "npm run test:e2e && npm run test:leak"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.0.0",

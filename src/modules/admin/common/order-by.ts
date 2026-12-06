@@ -20,7 +20,7 @@ export function buildOrderBy(
   let path: string;
   let dir: 'asc' | 'desc';
   if (query.sort) {
-    if (!(query.sort in map)) throw AdminBadRequest.invalidSort(query.sort, Object.keys(map));
+    if (!Object.prototype.hasOwnProperty.call(map, query.sort)) throw AdminBadRequest.invalidSort(query.sort, Object.keys(map));
     path = map[query.sort];
     dir = query.order ?? 'asc';
   } else {

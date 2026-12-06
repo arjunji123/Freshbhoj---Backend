@@ -361,7 +361,12 @@ export class KitchensService {
     };
   }
 
+  /** `id` is the final tiebreaker so equal sort keys paginate stably (no duplicated / skipped rows between pages). */
   private buildOrderBy(sortBy?: KitchenSortBy): Prisma.KitchenOrderByWithRelationInput[] {
+    return [...this.sortKeys(sortBy), { id: 'asc' }];
+  }
+
+  private sortKeys(sortBy?: KitchenSortBy): Prisma.KitchenOrderByWithRelationInput[] {
     switch (sortBy) {
       case KitchenSortBy.RATING:
         return [{ rating: 'desc' }, { ratingCount: 'desc' }];

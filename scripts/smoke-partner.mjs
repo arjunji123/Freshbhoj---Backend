@@ -445,7 +445,7 @@ step(27, 'Publish a story — it appears in the customer’s city-scoped rail');
 
 step(28, 'Trending Near You returns this kitchen’s dish, with distance');
 {
-  const r = await call('GET', '/meals/trending-nearby?lat=26.85&lng=75.81&radiusKm=10', { token: null });
+  const r = await call('GET', '/meals/trending-nearby?lat=26.85&lng=75.81&radiusKm=10&limit=50', { token: null });
   const found = r.data?.items.find((m) => m.id === mealId);
   expect(
     r.status === 200 && !!found && typeof found.distanceKm === 'number',
@@ -1147,7 +1147,7 @@ step(64, 'Premium: a kitchen with no premium row stays fully unrestricted (backw
   const v1 = await call('POST', '/partner/auth/otp/verify', { body: { phone: noPremiumPhone, otp: '123456' }, token: null });
   const t1 = v1.data.tokens.accessToken;
   await call('POST', '/partner/onboarding/owner-details', { body: { ownerName: 'NoPremium Owner' }, token: t1 });
-  await call('POST', '/partner/onboarding/kitchen-details', { body: { name: `NoPremium Kitchen ${Date.now()}`, kitchenType: 'HOME_KITCHEN' }, token: t1 });
+  await call('POST', '/partner/onboarding/kitchen-details', { body: { name: `NoPremium Kitchen ${Date.now()}`, username: `np_${Date.now()}`, kitchenType: 'HOME_KITCHEN' }, token: t1 });
   await call('POST', '/partner/reels', { body: { videoUrl: 'https://cdn.freshbhoj.com/reels/smoke-nopremium-0.mp4', caption: 'No-premium reel 1' }, token: t1 });
   await call('POST', '/partner/reels', { body: { videoUrl: 'https://cdn.freshbhoj.com/reels/smoke-nopremium-1.mp4', caption: 'No-premium reel 2' }, token: t1 });
   const noPremiumReel = await call('POST', '/partner/reels', { body: { videoUrl: 'https://cdn.freshbhoj.com/reels/smoke-nopremium-2.mp4', caption: 'No-premium reel 3' }, token: t1 });
@@ -1158,7 +1158,7 @@ step(64, 'Premium: a kitchen with no premium row stays fully unrestricted (backw
   const v2 = await call('POST', '/partner/auth/otp/verify', { body: { phone: poorPhone, otp: '123456' }, token: null });
   const t2 = v2.data.tokens.accessToken;
   await call('POST', '/partner/onboarding/owner-details', { body: { ownerName: 'Poor Owner' }, token: t2 });
-  await call('POST', '/partner/onboarding/kitchen-details', { body: { name: `Poor Kitchen ${Date.now()}`, kitchenType: 'HOME_KITCHEN' }, token: t2 });
+  await call('POST', '/partner/onboarding/kitchen-details', { body: { name: `Poor Kitchen ${Date.now()}`, username: `poor_${Date.now()}`, kitchenType: 'HOME_KITCHEN' }, token: t2 });
   const purchase = await call('POST', '/partner/premium/purchase', { body: { tier: 'ELITE' }, token: t2 });
   const mySub = await call('GET', '/partner/premium/subscription', { token: t2 });
   expect(
@@ -1177,7 +1177,7 @@ async function onboardToUnderReview(label) {
   const verify = await call('POST', '/partner/auth/otp/verify', { body: { phone, otp: '123456' }, token: null });
   const t = verify.data.tokens.accessToken;
   await call('POST', '/partner/onboarding/owner-details', { body: { ownerName: `${label} Owner` }, token: t });
-  await call('POST', '/partner/onboarding/kitchen-details', { body: { name: `${label} Kitchen ${Date.now()}`, kitchenType: 'HOME_KITCHEN' }, token: t });
+  await call('POST', '/partner/onboarding/kitchen-details', { body: { name: `${label} Kitchen ${Date.now()}`, username: `${label.toLowerCase()}_${Date.now()}`, kitchenType: 'HOME_KITCHEN' }, token: t });
   await call('POST', '/partner/onboarding/location', { body: { addressLine: '1 Admin Test Lane', locality: 'Malviya Nagar', pincode: '302017', latitude: 26.85, longitude: 75.8, serviceRadiusKm: 5 }, token: t });
   await call('POST', '/partner/onboarding/documents', { body: { type: 'FSSAI', fileUrl: 'https://x/f.pdf' }, token: t });
   await call('POST', '/partner/onboarding/documents', { body: { type: 'KITCHEN_PHOTO_FRONT', fileUrl: 'https://x/f.jpg' }, token: t });
@@ -1235,7 +1235,7 @@ step(67, 'Ops: the real FSSAI admin file→approve flow (not the partner-side si
   const verify = await call('POST', '/partner/auth/otp/verify', { body: { phone, otp: '123456' }, token: null });
   const ft = verify.data.tokens.accessToken;
   await call('POST', '/partner/onboarding/owner-details', { body: { ownerName: 'RealFssai Owner' }, token: ft });
-  await call('POST', '/partner/onboarding/kitchen-details', { body: { name: `RealFssai Kitchen ${Date.now()}`, kitchenType: 'HOME_KITCHEN' }, token: ft });
+  await call('POST', '/partner/onboarding/kitchen-details', { body: { name: `RealFssai Kitchen ${Date.now()}`, username: `realfssai_${Date.now()}`, kitchenType: 'HOME_KITCHEN' }, token: ft });
 
   const start = await call('POST', '/partner/fssai-assistance/start', { token: ft });
   const requestId = start.data?.request?.id;

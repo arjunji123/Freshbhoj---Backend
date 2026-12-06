@@ -22,14 +22,16 @@ export class AddressesService {
   }
 
   async create(userId: string, dto: CreateAddressDto): Promise<Address> {
-    const existingCount = await this.prisma.address.count({ where: { userId } });
-    if (existingCount >= 20) {
-      throw new BadRequestException('You can save up to 20 addresses — remove one to add another');
-    }
-    // The first address a user saves is always their default.
-    const shouldBeDefault = dto.isDefault === true || existingCount === 0;
-
     return this.prisma.$transaction(async (tx) => {
+      // Serialise this user's address writes: two concurrent "first address" requests both saw count 0 and
+      // both became the default (and the 20-address cap could be overshot the same way).
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`addresses:${userId}`}, 0))`;
+      const existingCount = await tx.address.count({ where: { userId } });
+      if (existingCount >= 20) {
+        throw new BadRequestException('You can save up to 20 addresses — remove one to add another');
+      }
+      // The first address a user saves is always their default.
+      const shouldBeDefault = dto.isDefault === true || existingCount === 0;
       if (shouldBeDefault) {
         await tx.address.updateMany({ where: { userId }, data: { isDefault: false } });
       }

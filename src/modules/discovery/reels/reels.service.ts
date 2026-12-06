@@ -429,7 +429,12 @@ export class ReelsService {
     };
   }
 
+  /** `id` is the final tiebreaker so equal sort keys paginate stably (no duplicated / skipped rows between pages). */
   private buildOrderBy(feed?: ReelFeedType): Prisma.ReelOrderByWithRelationInput[] {
+    return [...this.feedSortKeys(feed), { id: 'asc' }];
+  }
+
+  private feedSortKeys(feed?: ReelFeedType): Prisma.ReelOrderByWithRelationInput[] {
     switch (feed) {
       case ReelFeedType.TRENDING:
         return [{ likeCount: 'desc' }, { viewCount: 'desc' }];

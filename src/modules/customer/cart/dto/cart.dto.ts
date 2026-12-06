@@ -30,7 +30,7 @@ export class AddCartItemDto {
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(20)
-  @IsUUID('4', { each: true })
+  @IsUUID('all', { each: true })
   customizationIds?: string[];
 
   @ApiPropertyOptional({ example: 'Make it less spicy, no onions' })

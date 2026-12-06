@@ -1,0 +1,14 @@
+{
+  "rootDir": "..",
+  "roots": ["<rootDir>/test"],
+  "testRegex": ".*\\.(e2e|unit)-spec\\.ts$",
+  "moduleFileExtensions": ["ts", "js", "json"],
+  "transform": { "^.+\\.ts$": ["ts-jest", { "tsconfig": "<rootDir>/test/tsconfig.json", "diagnostics": false }] },
+  "testEnvironment": "node",
+  "setupFiles": ["<rootDir>/test/setup-env.ts"],
+  "globalSetup": "<rootDir>/test/global-setup.ts",
+  "testTimeout": 60000,
+  "maxWorkers": 1,
+  "forceExit": true,
+  "moduleNameMapper": { "^@/(.*)$": "<rootDir>/src/$1" }
+}

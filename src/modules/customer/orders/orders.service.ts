@@ -62,6 +62,25 @@ const ORDER_INCLUDE = Prisma.validator<Prisma.OrderInclude>()({
   reviews: { select: { id: true, rating: true } },
 });
 
+/**
+ * Order numbers are short, human-facing and random, so two orders can (rarely) draw the same one. The unique
+ * index turns that into a P2002; the whole transaction has rolled back, so just run it again with a new number
+ * instead of failing the customer's checkout with a 409.
+ */
+async function retryOnOrderNumberClash<T>(run: () => Promise<T>, attempts = 6): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await run();
+    } catch (e) {
+      const clash =
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        e.code === 'P2002' &&
+        JSON.stringify(e.meta?.target ?? '').includes('orderNumber');
+      if (!clash || i >= attempts) throw e;
+    }
+  }
+}
+
 type OrderRow = Prisma.OrderGetPayload<{ include: typeof ORDER_INCLUDE }>;
 
 @Injectable()
@@ -147,7 +166,7 @@ export class OrdersService {
     const isImmediate = isCod || isWallet;
     const status = isImmediate ? OrderStatus.PLACED : OrderStatus.PENDING_PAYMENT;
 
-    const order = await this.prisma.$transaction(async (tx) => {
+    const order = await retryOnOrderNumberClash(() => this.prisma.$transaction(async (tx) => {
       const created = await tx.order.create({
         data: {
           orderNumber: generateOrderNumber(),
@@ -253,7 +272,7 @@ export class OrdersService {
       }
 
       return created;
-    });
+    }));
 
     this.logger.log(`Order ${order.orderNumber} created for user ${userId} (${status})`);
     if (isImmediate) await this.notifyKitchenNewOrder(order);
@@ -453,8 +472,16 @@ export class OrdersService {
     const reason = dto.reason ?? 'Cancelled by customer';
     const updated = await this.prisma.$transaction(async (tx) => {
       // Atomic claim: two concurrent cancels must not both refund the wallet/coins.
+      // Claim from the SAME side of the payment line we read the order on: settleCancellation() decides
+      // whether coupon/coins were consumed from `order.status`, so a cancel that raced a confirmPayment
+      // (PENDING_PAYMENT -> PLACED) must fail rather than skip releasing what that payment consumed.
       const claimed = await tx.order.updateMany({
-        where: { id: orderId, status: { in: CUSTOMER_CANCELLABLE } },
+        where: {
+          id: orderId,
+          status: order.status === OrderStatus.PENDING_PAYMENT
+            ? OrderStatus.PENDING_PAYMENT
+            : { in: CUSTOMER_CANCELLABLE.filter((s) => s !== OrderStatus.PENDING_PAYMENT) },
+        },
         data: { status: OrderStatus.CANCELLED },
       });
       if (claimed.count === 0) {

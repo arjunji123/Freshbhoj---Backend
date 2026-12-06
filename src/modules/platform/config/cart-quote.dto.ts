@@ -12,7 +12,7 @@ export class QuoteLineDto {
   quantity?: number = 1;
 
   @ApiPropertyOptional({ type: [String] })
-  @IsOptional() @IsArray() @ArrayMaxSize(20) @IsUUID('4', { each: true })
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @IsUUID('all', { each: true })
   customizationIds?: string[];
 }
 

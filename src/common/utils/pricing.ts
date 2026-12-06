@@ -89,6 +89,8 @@ export function buildPriceBreakdown(
 
 /** Human-facing order number, e.g. `FB-40213`. */
 export function generateOrderNumber(): string {
-  const n = Math.floor(10000 + Math.random() * 90000);
+  // 7 digits (9M values): the old 5-digit space (90k) hit a birthday collision after only a few hundred
+  // orders. Uniqueness is still enforced by the DB index; OrdersService retries on a clash.
+  const n = Math.floor(1_000_000 + Math.random() * 9_000_000);
   return `FB-${n}`;
 }

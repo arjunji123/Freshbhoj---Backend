@@ -397,7 +397,9 @@ export class KitchenSubscriptionsService {
     }
     await this.prisma.$transaction(async (tx) => {
       const claimed = await tx.subscription.updateMany({
-        where: { id, status: { in: [SubscriptionStatus.PENDING, SubscriptionStatus.ACTIVE, SubscriptionStatus.PAUSED] } },
+        // Claim from the status we READ: the wallet refund below is decided from `sub.status`, so a kitchen
+        // approving concurrently (PENDING -> ACTIVE) must make this fail instead of refunding a served plan.
+        where: { id, status: { in: [SubscriptionStatus.PENDING, SubscriptionStatus.ACTIVE, SubscriptionStatus.PAUSED].filter((s) => s === sub.status) } },
         data: { status: SubscriptionStatus.CANCELLED, cancelledAt: new Date() },
       });
       if (claimed.count === 0) throw new ConflictException('This subscription was already updated — please refresh');

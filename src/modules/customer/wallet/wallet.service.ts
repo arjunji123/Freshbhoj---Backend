@@ -27,11 +27,23 @@ export class CustomerWalletService {
 
   /** Upsert, not create-then-catch — survives concurrent first-access races. */
   async getOrCreateWallet(userId: string, db: Prisma.TransactionClient | PrismaService = this.prisma) {
-    return db.customerWallet.upsert({
-      where: { userId },
-      create: { userId },
-      update: {},
-    });
+    try {
+      return await db.customerWallet.upsert({
+        where: { userId },
+        create: { userId },
+        update: {},
+      });
+    } catch (e) {
+      // Prisma's upsert is not always a native ON CONFLICT: a concurrent first access can still
+      // lose the race with P2002. The row exists then, so just read it. (Inside an interactive
+      // transaction a failed statement aborts the tx in Postgres, so callers in a tx keep the
+      // old behaviour and let the caller retry.)
+      if ((e as { code?: string })?.code === 'P2002' && db === this.prisma) {
+        const existing = await this.prisma.customerWallet.findUnique({ where: { userId } });
+        if (existing) return existing;
+      }
+      throw e;
+    }
   }
 
   async credit(userId: string, amountRs: number, reason: CustomerWalletTransactionReason, opts: CreditDebitOpts) {

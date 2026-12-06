@@ -131,6 +131,33 @@ async function main() {
       r = await call('POST', `/stories/${STORY}/${a}`);
       expect(r.status === 404, `POST /stories/{demo}/${a} -> ${r.status} (404)`);
     }
+    console.log('\nCounts + writes (added): totals must not count hidden demo rows, demo kitchens cannot be reviewed/followed');
+    for (const p of ['/kitchens?limit=100', '/meals?limit=100', '/reels?limit=50']) {
+      const rr = await call('GET', p);
+      const d = rr.json?.data;
+      const n = (d?.items ?? []).length;
+      expect(rr.status === 200 && (n >= d?.meta?.limit || d?.meta?.total === n), `${p}: meta.total (${d?.meta?.total}) equals visible items (${n}) - hidden rows are not counted`);
+    }
+    for (const q of ['Maa Annapurna Rasoi', 'Pink City Pressery', 'Leanleaf Kitchen', "Kapoor's Mithai", 'Chatpata Street', 'maa-annapurna-rasoi']) {
+      const rr = await call('GET', `/kitchens?q=${encodeURIComponent(q)}`);
+      expect(rr.status === 200 && (rr.json?.data?.items ?? []).length === 0 && rr.json?.data?.meta?.total === 0, `/kitchens?q=${q} finds nothing`);
+      const mm = await call('GET', `/meals?q=${encodeURIComponent(q)}&limit=5`);
+      expect(!hasDemo(mm.text) && mm.json?.data?.meta?.total === 0, `/meals?q=${q} finds nothing`);
+    }
+    for (const k of KEYS) {
+      const rr = await call('POST', `/customer/reviews/kitchens/${KID(k)}`, { rating: 5, comment: 'leak probe' });
+      expect(rr.status === 404 || rr.status === 400, `POST /customer/reviews/kitchens/{demo ${k}} -> ${rr.status} (rejected)`);
+      const rm = await call('POST', `/customer/reviews/kitchens/${KID(k)}`, { rating: 5, mealId: MEAL });
+      expect(rm.status >= 400 && rm.status < 500, `POST review {demo kitchen + demo meal} -> ${rm.status} (rejected)`);
+    }
+    {
+      const rr = await call('GET', '/home/search-suggestions');
+      expect(!hasDemo(rr.text), '/home/search-suggestions has no demo kitchens');
+      const cu = await call('GET', '/catalog/cuisines');
+      expect(!(cu.json?.data ?? []).some((c) => c.slug === 'beverages'), 'demo-only cuisine "beverages" is hidden');
+      const fb = await call('GET', '/config/filters');
+      expect(!hasDemo(fb.text), '/config/filters has no demo data');
+    }
     console.log('\nOrdering: cart / checkout / subscription');
     r = await call('POST', '/customer/cart/items', { mealId: MEAL, quantity: 1 });
     expect(r.status === 404 || r.status === 400, `POST /customer/cart/items {demo meal} -> ${r.status} (rejected)`);

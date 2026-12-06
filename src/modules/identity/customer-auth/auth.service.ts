@@ -15,7 +15,8 @@ import { SmsService } from './sms.service';
 import { ReferralService } from '../../platform/referral/referral.service';
 import { User, OtpPurpose, UserStatus } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
-import { randomInt } from 'crypto';
+import { randomInt, randomUUID } from 'crypto';
+import { hashRefreshToken, matchesRefreshToken } from '../../../common/utils/token-hash';
 import { v4 as uuidv4 } from 'uuid';
 import { normalizePhone } from '../../../common/utils/phone';
 import { getReviewerOtp } from '../../../common/utils/reviewer-phones';
@@ -415,7 +416,7 @@ export class AuthService {
 
     let storedToken: (typeof candidates)[number] | undefined;
     for (const candidate of candidates) {
-      if (await bcrypt.compare(refreshTokenValue, candidate.token)) {
+      if (await matchesRefreshToken(refreshTokenValue, candidate.token, !!payload.jti)) {
         storedToken = candidate;
         break;
       }
@@ -449,12 +450,13 @@ export class AuthService {
   async logout(userId: string, refreshToken?: string): Promise<void> {
     if (refreshToken) {
       // Revoke only the session this token belongs to — other devices stay signed in.
+      const hasJti = !!(this.jwtService.decode(refreshToken) as any)?.jti;
       const active = await this.prisma.refreshToken.findMany({
         where: { userId, isRevoked: false, expiresAt: { gt: new Date() } },
         select: { id: true, token: true },
       });
       for (const candidate of active) {
-        if (await bcrypt.compare(refreshToken, candidate.token)) {
+        if (await matchesRefreshToken(refreshToken, candidate.token, hasJti)) {
           await this.prisma.refreshToken.update({ where: { id: candidate.id }, data: { isRevoked: true } });
           break;
         }
@@ -515,13 +517,17 @@ export class AuthService {
       expiresIn: accessExpiry,
     });
 
+    // `jwtid` makes every refresh token unique. Without it two tokens minted for the same user in the
+    // same second are byte-identical, so a rotated token equalled its predecessor and a single-device
+    // logout could not tell sessions apart.
     const refreshTokenValue = this.jwtService.sign(payload, {
       secret: refreshSecret,
       expiresIn: refreshExpiry,
+      jwtid: randomUUID(),
     });
 
     // Hash & store refresh token in DB
-    const hashedRefreshToken = await bcrypt.hash(refreshTokenValue, 10);
+    const hashedRefreshToken = await hashRefreshToken(refreshTokenValue);
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 30); // 30 days
 

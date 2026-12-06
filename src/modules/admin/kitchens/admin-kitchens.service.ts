@@ -99,7 +99,7 @@ export class AdminKitchensService {
   /** Returns mapped rows + total. `all` = CSV mode (no pagination, capped). */
   async list(q: ListKitchensQuery, all = false) {
     const where = this.buildWhere(q);
-    if (q.sort && !(q.sort in KITCHEN_SORT)) throw AdminBadRequest.invalidSort(q.sort, Object.keys(KITCHEN_SORT));
+    if (q.sort && !Object.prototype.hasOwnProperty.call(KITCHEN_SORT, q.sort)) throw AdminBadRequest.invalidSort(q.sort, Object.keys(KITCHEN_SORT));
     const page = Math.max(q.page ?? 1, 1);
     const limit = all ? CSV_MAX_ROWS : Math.min(Math.max(q.limit ?? 20, 1), 100);
 

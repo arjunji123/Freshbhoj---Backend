@@ -17,7 +17,8 @@ import {
   OtpPurpose,
 } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
-import { randomInt } from 'crypto';
+import { randomInt, randomUUID } from 'crypto';
+import { hashRefreshToken, matchesRefreshToken } from '../../../common/utils/token-hash';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { SmsService } from '../customer-auth/sms.service';
 import { normalizePhone } from '../../../common/utils/phone';
@@ -124,6 +125,12 @@ export class KitchenAuthService {
 
     let account = await this.prisma.kitchenAccount.findUnique({ where: { phone } });
     let isNewAccount = false;
+
+    // A suspended partner must not be handed a session (the guard would reject it anyway,
+    // but login itself should fail loudly, like a banned customer does).
+    if (account?.status === KitchenAccountStatus.SUSPENDED) {
+      throw new UnauthorizedException('Your partner account has been suspended. Please contact FreshBhoj support.');
+    }
 
     if (!account) {
       account = await this.prisma.kitchenAccount.create({
@@ -284,7 +291,7 @@ export class KitchenAuthService {
 
     let stored: (typeof candidates)[number] | undefined;
     for (const candidate of candidates) {
-      if (await bcrypt.compare(refreshToken, candidate.token)) {
+      if (await matchesRefreshToken(refreshToken, candidate.token, !!payload.jti)) {
         stored = candidate;
         break;
       }
@@ -333,13 +340,14 @@ export class KitchenAuthService {
     const refreshToken = this.jwtService.sign(payload, {
       secret: this.configService.get<string>('jwt.refreshSecret'),
       expiresIn: this.configService.get<string>('jwt.refreshExpiry', '30d'),
+      jwtid: randomUUID(), // unique per token, see AuthService.generateTokenPair
     });
 
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 30);
 
     await this.prisma.kitchenRefreshToken.create({
-      data: { token: await bcrypt.hash(refreshToken, 10), accountId: account.id, expiresAt },
+      data: { token: await hashRefreshToken(refreshToken), accountId: account.id, expiresAt },
     });
 
     return { accessToken, refreshToken, expiresIn: this.parseExpiry(accessExpiry) };
