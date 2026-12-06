@@ -1,3 +1,4 @@
+import { VIDEO_EAGER_PARAM } from '../common/utils/media-url';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { cloudinary } from './upload.service';
 import { Prisma } from '@prisma/client';
@@ -101,6 +102,10 @@ export class DirectUploadService {
       type: policy.isPrivate ? 'authenticated' : 'upload',
       overwrite: 'false',
     };
+    if (resourceType === 'video' && !policy.isPrivate) {
+      params.eager = VIDEO_EAGER_PARAM; // poster + 720p stream are built in the background right after upload
+      params.eager_async = 'true';
+    }
     if (resourceType !== 'raw') params.allowed_formats = FORMATS[resourceType].join(',');
     const secret = (cloudinary.config().api_secret as string) ?? '';
     const signature = cloudinary.utils.api_sign_request(params, secret);

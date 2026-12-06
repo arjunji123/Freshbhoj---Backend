@@ -1,4 +1,4 @@
-import { enrichMedia, isCloudinaryUrl, thumb, toHttps, videoPoster, videoStream } from '../src/common/utils/media-url';
+import { VIDEO_EAGER_PARAM, VIDEO_EAGER_POSTER, VIDEO_EAGER_STREAM, enrichMedia, isCloudinaryUrl, thumb, toHttps, videoPoster, videoStream } from '../src/common/utils/media-url';
 
 const IMG = 'https://res.cloudinary.com/demo/image/upload/f_auto,q_auto/v1796541606/freshbhoj/meals/abc.jpg';
 const VID = 'https://res.cloudinary.com/demo/video/upload/q_auto/v1796541543/freshbhoj/reels/xyz.mp4';
@@ -76,5 +76,13 @@ describe('media-url helpers', () => {
     // everything that was there before is still there
     expect(JSON.parse(once).items[0].caption).toBe(JSON.parse(before).items[0].caption);
     expect(JSON.parse(once).items[3].images).toEqual(JSON.parse(before).items[3].images);
+  });
+
+  it('eager upload renditions are exactly the transformations videoStream()/videoPoster() put in URLs', () => {
+    expect(videoStream(VID)).toContain(`/upload/${VIDEO_EAGER_STREAM}/`);
+    expect(videoStream(VID)).toMatch(/\.mp4$/);
+    expect(videoPoster(VID)).toContain(`/upload/${VIDEO_EAGER_POSTER}/`);
+    expect(videoPoster(VID)).toMatch(/\.jpg$/);
+    expect(VIDEO_EAGER_PARAM).toBe(`${VIDEO_EAGER_STREAM}/mp4|${VIDEO_EAGER_POSTER}/jpg`);
   });
 });

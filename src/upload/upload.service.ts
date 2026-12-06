@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import type * as AdminNS from 'firebase-admin';
 import type { v2 as CloudinaryV2 } from 'cloudinary';
 import { lazyModule } from '../common/utils/lazy';
+import { VIDEO_EAGER_POSTER, VIDEO_EAGER_STREAM } from '../common/utils/media-url';
 import { v4 as uuidv4 } from 'uuid';
 import * as path from 'path';
 import { assertFileContentMatches } from './file-sniff';
@@ -313,6 +314,13 @@ export class UploadService {
             overwrite: false,
             unique_filename: false,
             use_filename: false,
+            // Public videos: build the 720p stream + poster now (in the background) so first playback is instant.
+            ...(resourceType === 'video' && !isPrivate
+              ? { eager: [
+                  { raw_transformation: VIDEO_EAGER_STREAM, format: 'mp4' },
+                  { raw_transformation: VIDEO_EAGER_POSTER, format: 'jpg' },
+                ], eager_async: true }
+              : {}),
           },
           (err, res) => (err ? reject(err) : resolve(res)),
         );

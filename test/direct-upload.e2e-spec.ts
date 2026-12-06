@@ -1,3 +1,4 @@
+import { VIDEO_EAGER_PARAM } from '../src/common/utils/media-url';
 import { v2 as cloudinary } from 'cloudinary';
 import { bootApp, TestApp } from './helpers/app';
 import { Api } from './helpers/client';
@@ -53,9 +54,18 @@ describe('direct uploads (Cloudinary mocked)', () => {
     expect(d.params.type).toBe('upload');
     expect(d.params.allowed_formats).toContain('mp4');
     expect(d.signature).toBe(cloudinary.utils.api_sign_request(d.params, 'testsecret'));
+    // public videos get their 720p stream + poster built at upload time (signed, so a client cannot drop/alter it)
+    expect(d.params.eager).toBe(VIDEO_EAGER_PARAM);
+    expect(d.params.eager_async).toBe('true');
     // tampering with any signed param invalidates the signature
     expect(d.signature).not.toBe(cloudinary.utils.api_sign_request({ ...d.params, public_id: d.params.public_id.replace(partner.userId, other.userId) }, 'testsecret'));
     expect(d.signature).not.toBe(cloudinary.utils.api_sign_request({ ...d.params, type: 'authenticated' }, 'testsecret'));
+  });
+
+  it('images never get video renditions', async () => {
+    const r = await sign({ purpose: 'MENU_IMAGE', mimeType: 'image/png', sizeBytes: 1000 });
+    expect(r.status).toBe(200);
+    expect(r.data.params.eager).toBeUndefined();
   });
 
   it('documents are signed as authenticated (private); PDFs are raw', async () => {

@@ -100,6 +100,16 @@ export function videoStream(url: string | null | undefined, w = 720): string | n
   return build(p, `q_auto:good,w_${clampDim(w, 720)},vc_auto`, 'mp4');
 }
 
+/**
+ * Renditions Cloudinary should build AT UPLOAD TIME for every public video (poster + 720p stream), so the first viewer
+ * never waits ~4 s for an on-the-fly derivation. The strings MUST equal what videoStream()/videoPoster() put in URLs
+ * (transformation + extension), otherwise Cloudinary treats them as different derived assets and derives again.
+ */
+export const VIDEO_EAGER_STREAM = 'q_auto:good,w_720,vc_auto';
+export const VIDEO_EAGER_POSTER = 'so_0,f_jpg,w_720,q_auto';
+/** `eager` upload param in Cloudinary's string form ("<transformation>/<format>" joined by "|"). */
+export const VIDEO_EAGER_PARAM = `${VIDEO_EAGER_STREAM}/mp4|${VIDEO_EAGER_POSTER}/jpg`;
+
 const VIDEO_EXT = /\.(mp4|mov|webm|m4v)(\?.*)?$/i;
 
 /**
