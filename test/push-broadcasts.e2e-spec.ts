@@ -453,10 +453,9 @@ describe('push notifications + broadcasts (e2e)', () => {
 
     it('subscription holders = active/paused plans with a visible kitchen', async () => {
       const mk = (userId: string, kitchenId: string, status: any) => t.prisma.subscription.create({
-        data: { userId, kitchenId, planName: 'Test plan', foodType: 'VEG', mealsPerDay: 1, deliveryDays: [1], startDate: new Date(), status, pricePerCycle: 100, deliveryTime: 'LUNCH' } as any,
-      }).catch(() => null);
-      const made = await mk(subscriber.userId, k.kitchenId, 'ACTIVE');
-      if (!made) return; // schema drift: covered by the admin subscriptions suite
+        data: { userId, kitchenId, planName: 'Test plan', foodType: 'VEG', mealsPerDay: 1, deliveryDays: ['MONDAY'], startDate: new Date(), status, pricePerCycle: 100, deliveryTime: 'LUNCH' } as any,
+      });
+      await mk(subscriber.userId, k.kitchenId, 'ACTIVE');
       expect(await audiences.customerIds({ type: 'SUBSCRIBERS' })).toContain(subscriber.userId);
       expect(await audiences.customerIds({ type: 'SUBSCRIBERS' })).not.toContain(never.userId);
     });

@@ -1,3 +1,4 @@
+import { sqlUtc } from '../../../../common/utils/sql-time';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ratingOrNull } from '../../../../common/utils/rating';
 import { OrderStatus } from '@prisma/client';
@@ -52,7 +53,7 @@ export class KitchenDashboardService {
                COALESCE(SUM("totalAmount"), 0)::int AS revenue
         FROM "orders"
         WHERE "kitchenId" = ${kitchen.id} AND "status" = 'DELIVERED'::"OrderStatus"
-          AND "createdAt" >= ${weekStart} AND "createdAt" < ${weekEnd}
+          AND "createdAt" >= ${sqlUtc(weekStart)} AND "createdAt" < ${sqlUtc(weekEnd)}
         GROUP BY 1`,
     ]);
     const weeklyByDay = new Map(weeklyRows.map((r) => [r.d, Number(r.revenue)]));

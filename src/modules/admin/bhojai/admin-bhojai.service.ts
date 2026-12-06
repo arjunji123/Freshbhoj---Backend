@@ -1,3 +1,4 @@
+import { sqlUtc } from '../../../common/utils/sql-time';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -198,25 +199,25 @@ export class AdminBhojAiService {
       this.prisma.$queryRaw<{ d: string; messages: number; user: number }[]>(Prisma.sql`
         SELECT ${day('createdAt')} AS d, count(*) FILTER (WHERE m."role" IN ('USER','MODEL') AND (m."role" = 'USER' OR m."text" IS NOT NULL))::int AS messages,
                count(*) FILTER (WHERE m."role" = 'USER')::int AS "user"
-        FROM "bhojai_messages" m WHERE m."createdAt" >= ${gte} AND m."createdAt" < ${lt} GROUP BY 1`),
+        FROM "bhojai_messages" m WHERE m."createdAt" >= ${sqlUtc(gte)} AND m."createdAt" < ${sqlUtc(lt)} GROUP BY 1`),
       this.prisma.$queryRaw<{ d: string; n: number }[]>(Prisma.sql`
-        SELECT ${day('createdAt')} AS d, count(*)::int AS n FROM "bhojai_conversations" m WHERE m."createdAt" >= ${gte} AND m."createdAt" < ${lt} GROUP BY 1`),
+        SELECT ${day('createdAt')} AS d, count(*)::int AS n FROM "bhojai_conversations" m WHERE m."createdAt" >= ${sqlUtc(gte)} AND m."createdAt" < ${sqlUtc(lt)} GROUP BY 1`),
       this.prisma.$queryRaw<{ name: string; calls: number }[]>(Prisma.sql`
         SELECT p->'functionCall'->>'name' AS name, count(*)::int AS calls
         FROM "bhojai_messages" m, jsonb_array_elements(m."functionCall") p
-        WHERE m."createdAt" >= ${gte} AND m."createdAt" < ${lt} AND jsonb_typeof(m."functionCall") = 'array' AND p ? 'functionCall'
+        WHERE m."createdAt" >= ${sqlUtc(gte)} AND m."createdAt" < ${sqlUtc(lt)} AND jsonb_typeof(m."functionCall") = 'array' AND p ? 'functionCall'
         GROUP BY 1 ORDER BY 2 DESC LIMIT 15`),
       this.prisma.$queryRaw<{ name: string; results: number; errors: number }[]>(Prisma.sql`
         SELECT p->'functionResponse'->>'name' AS name, count(*)::int AS results,
                count(*) FILTER (WHERE p->'functionResponse'->'response' ? 'error')::int AS errors
         FROM "bhojai_messages" m, jsonb_array_elements(m."functionResult") p
-        WHERE m."createdAt" >= ${gte} AND m."createdAt" < ${lt} AND m."role" = 'FUNCTION' AND jsonb_typeof(m."functionResult") = 'array' AND p ? 'functionResponse'
+        WHERE m."createdAt" >= ${sqlUtc(gte)} AND m."createdAt" < ${sqlUtc(lt)} AND m."role" = 'FUNCTION' AND jsonb_typeof(m."functionResult") = 'array' AND p ? 'functionResponse'
         GROUP BY 1`),
       this.prisma.$queryRaw<{ conversations: number; kitchens: number; messages: number; user_messages: number }[]>(Prisma.sql`
-        SELECT (SELECT count(*)::int FROM "bhojai_conversations" c WHERE c."createdAt" >= ${gte} AND c."createdAt" < ${lt}) AS conversations,
-               (SELECT count(DISTINCT c."accountId")::int FROM "bhojai_conversations" c WHERE c."createdAt" >= ${gte} AND c."createdAt" < ${lt}) AS kitchens,
-               (SELECT count(*)::int FROM "bhojai_messages" m WHERE m."createdAt" >= ${gte} AND m."createdAt" < ${lt}) AS messages,
-               (SELECT count(*)::int FROM "bhojai_messages" m WHERE m."createdAt" >= ${gte} AND m."createdAt" < ${lt} AND m."role" = 'USER') AS user_messages`),
+        SELECT (SELECT count(*)::int FROM "bhojai_conversations" c WHERE c."createdAt" >= ${sqlUtc(gte)} AND c."createdAt" < ${sqlUtc(lt)}) AS conversations,
+               (SELECT count(DISTINCT c."accountId")::int FROM "bhojai_conversations" c WHERE c."createdAt" >= ${sqlUtc(gte)} AND c."createdAt" < ${sqlUtc(lt)}) AS kitchens,
+               (SELECT count(*)::int FROM "bhojai_messages" m WHERE m."createdAt" >= ${sqlUtc(gte)} AND m."createdAt" < ${sqlUtc(lt)}) AS messages,
+               (SELECT count(*)::int FROM "bhojai_messages" m WHERE m."createdAt" >= ${sqlUtc(gte)} AND m."createdAt" < ${sqlUtc(lt)} AND m."role" = 'USER') AS user_messages`),
       this.prisma.bhojAiEscalation.count({ where: { createdAt: { gte, lt } } }),
     ]);
 

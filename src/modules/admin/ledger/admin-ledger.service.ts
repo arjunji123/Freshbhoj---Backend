@@ -1,3 +1,4 @@
+import { sqlUtc } from '../../../common/utils/sql-time';
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -34,8 +35,8 @@ export class AdminLedgerService {
     if (q.kitchenId) c.push(Prisma.sql`l."subjectKind" = 'kitchen' AND l."subjectId" = ${q.kitchenId}`);
     if (q.amountMin !== undefined) c.push(Prisma.sql`l."amount" >= ${q.amountMin}`);
     if (q.amountMax !== undefined) c.push(Prisma.sql`l."amount" <= ${q.amountMax}`);
-    if (range?.gte) c.push(Prisma.sql`l."createdAt" >= ${range.gte}`);
-    if (range?.lt) c.push(Prisma.sql`l."createdAt" < ${range.lt}`);
+    if (range?.gte) c.push(Prisma.sql`l."createdAt" >= ${sqlUtc(range.gte)}`);
+    if (range?.lt) c.push(Prisma.sql`l."createdAt" < ${sqlUtc(range.lt)}`);
     const t = q.q?.trim();
     if (t) {
       const like = `%${t.replace(/[%_\\]/g, '\\$&')}%`;

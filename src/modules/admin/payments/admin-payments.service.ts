@@ -1,3 +1,4 @@
+import { sqlUtc } from '../../../common/utils/sql-time';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { OrderStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -205,7 +206,7 @@ export class AdminPaymentsService {
                COALESCE(SUM(GREATEST(o."itemsTotal" - o."discount", 0)), 0)::bigint AS base,
                COALESCE(SUM(${netExpr}), 0)::bigint AS net
         FROM "orders" o LEFT JOIN "kitchens" k ON k."id" = o."kitchenId"
-        WHERE o."status" = 'DELIVERED'::"OrderStatus" AND o."deliveredAt" >= ${r.gte} AND o."deliveredAt" < ${r.lt}
+        WHERE o."status" = 'DELIVERED'::"OrderStatus" AND o."deliveredAt" >= ${sqlUtc(r.gte)} AND o."deliveredAt" < ${sqlUtc(r.lt)}
         GROUP BY 1 ORDER BY 1`,
       this.prisma.order.groupBy({
         by: ['paymentMethod'],
@@ -302,7 +303,7 @@ export class AdminPaymentsService {
              COALESCE(SUM(GREATEST("itemsTotal" - "discount", 0)),0) AS base, ${sumNetSql('"orders"')} AS net
       FROM "orders"
       WHERE "status" = 'DELIVERED'::"OrderStatus" AND "paymentMethod" = 'COD'::"PaymentMethod"
-        AND "deliveredAt" >= ${range.gte} AND "deliveredAt" < ${range.lt}`;
+        AND "deliveredAt" >= ${sqlUtc(range.gte)} AND "deliveredAt" < ${sqlUtc(range.lt)}`;
     const base = Number(rows[0]?.base ?? 0);
     const net = Number(rows[0]?.net ?? 0);
     return {
@@ -327,7 +328,7 @@ export class AdminPaymentsService {
                COALESCE(SUM(GREATEST(o."itemsTotal" - o."discount", 0)),0) AS base, ${sumNetSql('o')} AS net
         FROM "orders" o JOIN "kitchens" k ON k."id" = o."kitchenId"
         WHERE o."status" = 'DELIVERED'::"OrderStatus" AND o."paymentMethod" = 'COD'::"PaymentMethod"
-          AND o."deliveredAt" >= ${range.gte} AND o."deliveredAt" < ${range.lt}
+          AND o."deliveredAt" >= ${sqlUtc(range.gte)} AND o."deliveredAt" < ${sqlUtc(range.lt)}
         GROUP BY o."kitchenId", k."name" ORDER BY collected DESC LIMIT 100`,
     ]);
     return {
@@ -404,7 +405,7 @@ export class AdminPaymentsService {
           }),
           this.prisma.$queryRaw<{ base: bigint | null; net: bigint | null; orders: number }[]>`
             SELECT COALESCE(SUM(GREATEST("itemsTotal" - "discount", 0)), 0) AS base, ${sumNetSql('"orders"')} AS net, COUNT(*)::int AS orders FROM "orders"
-            WHERE "kitchenId" = ${kitchenId} AND "status" = 'DELIVERED'::"OrderStatus" AND "deliveredAt" <= ${cutoff}`,
+            WHERE "kitchenId" = ${kitchenId} AND "status" = 'DELIVERED'::"OrderStatus" AND "deliveredAt" <= ${sqlUtc(cutoff)}`,
           this.prisma.payout.findMany({
             where: { accountId: p.accountId, id: { not: id } }, orderBy: { requestedAt: 'desc' }, take: 20,
             select: { id: true, amount: true, status: true, requestedAt: true, paidAt: true },

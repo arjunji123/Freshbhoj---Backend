@@ -1,3 +1,4 @@
+import { sqlUtc } from '../../../common/utils/sql-time';
 import { ConflictException, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -84,8 +85,8 @@ export class AdminSecurityService {
     const range = dateRangeFilter(q.from, q.to);
     const conds: Prisma.Sql[] = [];
     if (q.type) conds.push(Prisma.sql`s."type" = ${q.type}`);
-    if (range?.gte) conds.push(Prisma.sql`s."createdAt" >= ${range.gte}`);
-    if (range?.lt) conds.push(Prisma.sql`s."createdAt" < ${range.lt}`);
+    if (range?.gte) conds.push(Prisma.sql`s."createdAt" >= ${sqlUtc(range.gte)}`);
+    if (range?.lt) conds.push(Prisma.sql`s."createdAt" < ${sqlUtc(range.lt)}`);
     if (q.state === 'revoked') conds.push(Prisma.sql`s."isRevoked" = true`);
     if (q.state === 'expired') conds.push(Prisma.sql`s."isRevoked" = false AND s."expiresAt" <= NOW() AT TIME ZONE 'UTC'`);
     if (q.state === 'active') conds.push(Prisma.sql`s."isRevoked" = false AND s."expiresAt" > NOW() AT TIME ZONE 'UTC'`);

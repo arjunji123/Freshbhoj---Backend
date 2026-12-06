@@ -191,7 +191,10 @@ async function main() {
     r = await call('GET', '/meals/fit?limit=12');
     const fitMeals = [...(r.json?.data?.proteinChampions ?? []), ...(r.json?.data?.lightAndLean ?? [])];
     const demoFit = fitMeals.filter((m) => KIDS.includes(m.kitchen?.id));
-    expect(demoFit.filter((m) => m.kitchen.id === KID('fit')).length > 0, `Bhoj Fit rails contain the fit-kitchen meals (${demoFit.length})`);
+    // The rails only list dishes that can be ordered right now, so they are legitimately empty outside kitchen hours.
+    const fitOpen = (await call('GET', `/kitchens/${KID('fit')}`)).json?.data?.isOpenNow === true;
+    const fitCount = demoFit.filter((m) => m.kitchen.id === KID('fit')).length;
+    expect(fitOpen ? fitCount > 0 : fitCount === 0, `Bhoj Fit rails ${fitOpen ? 'contain the fit-kitchen meals' : 'are empty while the fit kitchen is closed'} (${fitCount})`);
     expect(demoFit.every((m) => m.kitchen.id === KID('fit')), 'Bhoj Fit rails contain NO other demo kitchen meals');
     r = await call('GET', '/meals?limit=50&q=jalebi');
     expect((r.json?.data?.items ?? []).some((m) => m.kitchen?.id === KID('mithai')), '/meals?q=jalebi finds mithai jalebi');

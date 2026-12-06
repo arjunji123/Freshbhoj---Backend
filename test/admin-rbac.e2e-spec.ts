@@ -10,6 +10,7 @@ import { findAdminRouteOffenders } from '../src/modules/admin/core/admin-route-c
 import { ADMIN_ROLES, permissionsOf, roleCan } from '../src/modules/admin/core/admin-permissions';
 import { maskPhone, maskPhonesInText } from '../src/modules/admin/common/mask';
 import { parseStaffCode } from '../src/modules/admin/staff/staff-codes';
+import { istTodayYmd } from '../src/modules/admin/common';
 
 const U = '00000000-0000-4000-8000-000000000000';
 type Role = 'OWNER' | 'ADMIN' | 'SUPPORT' | 'FINANCE' | 'VIEWER';
@@ -439,7 +440,7 @@ describe('admin staff accounts, roles, sessions, ledger, BhojAI viewer, device/O
       expect(q.data.items.some((x: any) => x.note === 'Contest winner')).toBe(true);
       const sorted = await api.get('/admin/ledger', { token: owner, query: { userId, sort: 'amount', order: 'desc', limit: 3 } });
       expect(sorted.data.items.map((x: any) => x.amount)).toEqual([120, 40, 20]);
-      const today = new Date().toISOString().slice(0, 10);
+      const today = istTodayYmd(); // admin date filters are IST days
       expect((await api.get('/admin/ledger', { token: owner, query: { userId, from: today, to: today } })).data.meta.total).toBe(16);
       expect((await api.get('/admin/ledger', { token: owner, query: { userId, from: '2020-01-01', to: '2020-01-02' } })).data.meta.total).toBe(0);
       for (const bad of [{ sort: 'password' }, { source: 'BANK' }, { amountMin: 5, amountMax: 1 }, { reason: 'x; drop' }, { userId: 'nope' }, { limit: 101 }, { nope: 1 }]) {
@@ -611,7 +612,7 @@ describe('admin staff accounts, roles, sessions, ledger, BhojAI viewer, device/O
       expect(await ids({ hasError: false })).toEqual([escConvId]);
       expect(await ids({ status: 'ARCHIVED' })).toEqual([escConvId]);
       expect((await ids({ sort: 'messages', order: 'desc' }))[0]).toBe(convId);
-      const today = new Date().toISOString().slice(0, 10);
+      const today = istTodayYmd(); // admin date filters are IST days
       expect((await ids({ from: today, to: today })).length).toBe(2);
       expect(await ids({ from: '2020-01-01', to: '2020-01-02' })).toEqual([]);
       expect((await ids({ q: 'bhojai tester' })).length).toBe(2);
@@ -657,7 +658,7 @@ describe('admin staff accounts, roles, sessions, ledger, BhojAI viewer, device/O
       expect(s.data.topIntents.map((x: any) => x.tool)).toEqual(expect.arrayContaining(['getOrderStatus', 'getPayouts']));
       expect(s.data.topIntents.find((x: any) => x.tool === 'getPayouts').errors).toBeGreaterThanOrEqual(1);
       expect(s.data.tokensTracked).toBe(false);
-      const today = new Date().toISOString().slice(0, 10);
+      const today = istTodayYmd(); // admin date filters are IST days
       expect((await api.get('/admin/bhojai/stats', { token: owner, query: { from: today, to: today } })).data.daily).toHaveLength(1);
       expect((await api.get('/admin/bhojai/stats', { token: owner, query: { from: '2026-01-01', to: '2026-12-31' } })).status).toBe(400);
       expect((await api.get('/admin/bhojai/stats', { token: owner, query: { from: '2026-02-02', to: '2026-02-01' } })).status).toBe(400);

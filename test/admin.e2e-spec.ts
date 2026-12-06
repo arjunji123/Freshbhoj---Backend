@@ -5,6 +5,7 @@ import { OTP, adminToken, createLiveKitchen, createSubmittedKitchen, customerWit
 import { freshIp } from './helpers/ip';
 import { placeOk } from './helpers/orders';
 import { shapeErrors } from './helpers/shape';
+import { istTodayYmd } from '../src/modules/admin/common';
 
 const UUID = '00000000-0000-4000-8000-000000000000';
 
@@ -168,7 +169,7 @@ describe('admin API', () => {
       expect(none.data.items).toEqual([]);
       const banned = await api.get('/admin/users', { token: admin, query: { status: 'BANNED', limit: 100 } });
       for (const u of banned.data.items) expect(u.status).toBe('BANNED');
-      const today = new Date().toISOString().slice(0, 10);
+      const today = istTodayYmd(); // admin date filters are IST days
       const range = await api.get('/admin/users', { token: admin, query: { from: today, to: today, limit: 100 } });
       expect(range.data.items.map((u: any) => u.id)).toContain(c.userId);
       const past = await api.get('/admin/users', { token: admin, query: { from: '2001-01-01', to: '2001-01-02' } });

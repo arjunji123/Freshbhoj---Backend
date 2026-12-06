@@ -278,7 +278,7 @@ describe('platform controls', () => {
       const q = { from: '2020-01-01', to: '2030-01-01' };
       const bad = await api.get('/admin/reports/summary', { token: admin, query: { from: '2020-01-01', to: '2030-01-01' } });
       expect(bad.status).toBe(400); // > 366 days
-      const today = new Date().toISOString().slice(0, 10);
+      const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10); // IST day
       const sum = await api.get('/admin/reports/summary', { token: admin, query: { from: today, to: today } });
       expect(sum.status).toBe(200);
       expect(sum.data.sales.orders).toBeGreaterThan(0);
