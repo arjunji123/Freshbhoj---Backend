@@ -176,7 +176,8 @@ export class FssaiAssistanceService {
     const current = await this.prisma.fssaiAssistanceRequest.findUniqueOrThrow({ where: { id } });
     if (
       current.status !== FssaiAssistanceStatus.DOCUMENTS_SUBMITTED &&
-      current.status !== FssaiAssistanceStatus.APPLICATION_FILED
+      current.status !== FssaiAssistanceStatus.APPLICATION_FILED &&
+      current.status !== FssaiAssistanceStatus.GOVT_REVIEW_IN_PROGRESS
     ) {
       throw new BadRequestException(`Cannot approve a request that is ${current.status}`);
     }

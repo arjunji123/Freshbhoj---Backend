@@ -1,4 +1,5 @@
 import { OrderStatus } from '@prisma/client';
+import { getRuntimeOverride } from '../../../common/utils/runtime-config';
 
 /**
  * The four visible stages of the tracking stepper, in order.
@@ -46,5 +47,7 @@ export const ACTIVE_STATUSES: OrderStatus[] = [
  * `null` when unset - never a fake placeholder number; clients hide the button then.
  */
 export function getSupportWhatsapp(): string | null {
-  return process.env.SUPPORT_WHATSAPP || process.env.SUPPORT_PHONE || null;
+  return (
+    getRuntimeOverride<string>('support.whatsapp') || process.env.SUPPORT_WHATSAPP || process.env.SUPPORT_PHONE || null
+  );
 }

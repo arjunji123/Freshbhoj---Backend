@@ -33,7 +33,7 @@ export class KitchenJwtStrategy extends PassportStrategy(Strategy, 'kitchen-jwt'
   }
 
   async validate(payload: KitchenJwtPayload) {
-    if (payload.aud !== 'kitchen') {
+    if ((payload as any).typ === 'admin' || payload.aud !== 'kitchen') {
       throw new UnauthorizedException('This token is not valid for the partner portal');
     }
 

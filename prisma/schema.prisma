@@ -898,6 +898,10 @@ model Review {
   tags       String[] @default([])
   isVerified Boolean  @default(false)
   likeCount  Int      @default(0)
+  /// Owner-moderation: hidden reviews are excluded from public lists and rating aggregates.
+  isHidden     Boolean   @default(false)
+  hiddenReason String?
+  hiddenAt     DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -948,6 +952,9 @@ model Reel {
   isPaused     Boolean    @default(false)
   /// Ops-set promotional flag — no self-serve boost flow or spend tracking yet.
   isSponsored  Boolean    @default(false)
+  /// Set when the owner-admin hides the reel (status is flipped to ARCHIVED). Null = not moderated.
+  moderationReason String?
+  moderatedAt      DateTime?
 
   viewCount    Int @default(0)
   likeCount    Int @default(0)
@@ -1480,6 +1487,10 @@ model BhojAiEscalation {
   status         EscalationStatus    @default(OPEN)
   createdAt      DateTime            @default(now())
   resolvedAt     DateTime?
+  /// Free-text owner/ops assignee (no admin-user table exists) + resolution note.
+  assignedTo     String?
+  assignedAt     DateTime?
+  resolutionNote String?
 
   @@index([status, createdAt])
   @@map("bhojai_escalations")
@@ -2086,4 +2097,34 @@ model HomeBanner {
 
   @@index([isActive, placement, sortOrder])
   @@map("home_banners")
+}
+
+
+/// Owner-admin audit trail: every non-GET /admin request, plus semantic actions
+/// (e.g. 'kitchen.approve') named via @AuditAction(). Written by AdminAuditService.
+model AdminAuditLog {
+  id         String   @id @default(uuid())
+  action     String
+  entityType String?
+  entityId   String?
+  summary    String
+  metadata   Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([action, createdAt])
+  @@index([entityType, entityId])
+  @@map("admin_audit_logs")
+}
+
+/// Owner-editable key/value config (support contact, pricing). Keys are validated in
+/// code (`admin/content/config`); the public `/config/*` endpoints fall back to the
+/// built-in constants when a key is absent.
+model AppConfig {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  @@map("app_configs")
 }

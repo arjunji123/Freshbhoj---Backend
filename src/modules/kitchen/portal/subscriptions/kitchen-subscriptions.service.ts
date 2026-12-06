@@ -522,7 +522,7 @@ export class KitchenSubscriptionsService {
   // ──────────────────────────────────────────────────────────────────────────
 
   /** Rolling today..+6 delivery window, idempotent via the unique constraint. */
-  private async backfillDeliveries(sub: Subscription) {
+  async backfillDeliveries(sub: Subscription) {
     const today = getIstCalendarDate();
     const startDow = getIstDayOfWeek();
     const startIdx = DAY_ORDER.indexOf(startDow);
@@ -538,7 +538,7 @@ export class KitchenSubscriptionsService {
   }
 
   /** Every billing-cycle boundary since startDate that has already passed, idempotent. */
-  private async backfillBilling(sub: Subscription) {
+  async backfillBilling(sub: Subscription) {
     const today = getIstCalendarDate();
     const cycleDays = sub.billingCycle === SubscriptionBillingCycle.MONTHLY ? MONTHLY_CYCLE_WEEKS * 7 : 7;
 
@@ -568,7 +568,7 @@ export class KitchenSubscriptionsService {
   }
 
   /** Reverses the wallet charge + coins reserved by a wallet-paid request that was never approved. */
-  private async refundUnapprovedWalletSubscription(tx: Prisma.TransactionClient, sub: Subscription, description: string) {
+  async refundUnapprovedWalletSubscription(tx: Prisma.TransactionClient, sub: Subscription, description: string) {
     if (sub.paymentMethod !== PaymentMethod.WALLET) return;
     const firstBillingEvent = await tx.subscriptionBillingEvent.findFirst({
       where: { subscriptionId: sub.id },

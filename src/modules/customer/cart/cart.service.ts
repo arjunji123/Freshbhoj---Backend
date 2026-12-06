@@ -42,6 +42,7 @@ function cartItemInclude() {
             opensAt: true,
             closesAt: true,
             isAcceptingOrders: true,
+            status: true,
             operatingHours: {
               select: {
                 dayOfWeek: true,
@@ -127,6 +128,7 @@ export class CartService {
         id: true,
         kitchenId: true,
         isAvailable: true,
+        kitchen: { select: { status: true } },
         customizationGroups: {
           select: { id: true, name: true, isRequired: true, minSelect: true, maxSelect: true, options: { select: { id: true, isAvailable: true } } },
         },
@@ -134,7 +136,7 @@ export class CartService {
     });
 
     if (!meal) throw new NotFoundException('Meal not found');
-    if (!meal.isAvailable) throw new BadRequestException('This meal is not available right now');
+    if (!meal.isAvailable || meal.kitchen.status !== 'ACTIVE') throw new BadRequestException('This meal is not available right now');
 
     this.assertValidCustomizations(meal, dto.customizationIds ?? []);
 

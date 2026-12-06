@@ -71,7 +71,7 @@ export class HomeService {
   async getSearchSuggestions() {
     const [popularMeals, popularKitchens] = await Promise.all([
       this.prisma.meal.findMany({
-        where: { isAvailable: true },
+        where: { isAvailable: true, kitchen: { status: 'ACTIVE' } },
         orderBy: { orderCount: 'desc' },
         take: 8,
         select: { id: true, name: true },

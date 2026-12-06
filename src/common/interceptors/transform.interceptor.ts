@@ -3,6 +3,7 @@ import {
   NestInterceptor,
   ExecutionContext,
   CallHandler,
+  StreamableFile,
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { map } from 'rxjs/operators';
@@ -22,6 +23,8 @@ export class TransformInterceptor<T> implements NestInterceptor<T, ApiResponse<T
 
     return next.handle().pipe(
       map((data) => {
+        // Binary/CSV downloads are not enveloped
+        if (data instanceof StreamableFile) return data as any;
         // If the handler returned a pre-formatted response, pass it through
         if (data && data.success !== undefined) return data;
 

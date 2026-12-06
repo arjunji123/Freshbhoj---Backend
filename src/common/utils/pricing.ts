@@ -5,7 +5,17 @@
  * All amounts are whole rupees (no paise) — matches the UI, which never shows decimals.
  */
 
-export const PRICING = {
+export interface PricingConfig {
+  DELIVERY_FEE: number;
+  FREE_DELIVERY_ABOVE: number;
+  TAX_RATE: number;
+  MIN_ORDER_VALUE: number;
+  COINS_MIN_ORDER_VALUE: number;
+  MAX_REDEEMABLE_COINS: number;
+}
+
+/** Built-in defaults. The live `PRICING` object is overridden at runtime from the owner-admin app config. */
+export const PRICING_DEFAULTS: Readonly<PricingConfig> = Object.freeze({
   /** Flat delivery fee below the free-delivery threshold. */
   DELIVERY_FEE: 45,
   /** Order value at or above which delivery is free. */
@@ -18,7 +28,10 @@ export const PRICING = {
   COINS_MIN_ORDER_VALUE: 1000,
   /** Most coins a single order can redeem. 1 coin = ₹1, so this is also the max coin discount. */
   MAX_REDEEMABLE_COINS: 200,
-} as const;
+});
+
+/** Live pricing values (mutated in place by AppConfigService so every importer sees changes). */
+export const PRICING: PricingConfig = { ...PRICING_DEFAULTS };
 
 export interface PriceBreakdown {
   itemsTotal: number;

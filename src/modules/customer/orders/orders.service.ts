@@ -100,7 +100,7 @@ export class OrdersService {
       operatingHours: kitchen.operatingHours,
       holidayOverride: kitchen.holidayOverrides?.[0] ?? null,
     });
-    if (!kitchen.isAcceptingOrders || !kitchenOpen) {
+    if (kitchen.status !== 'ACTIVE' || !kitchen.isAcceptingOrders || !kitchenOpen) {
       throw new BadRequestException(`${kitchen.name} is not accepting orders right now`);
     }
 
@@ -572,6 +572,39 @@ export class OrdersService {
   }
 
   /**
+   * Owner-admin cancel. Unlike the customer path this works from any
+   * non-terminal status (incl. PREPARING / OUT_FOR_DELIVERY). Same atomic claim
+   * and the same `settleCancellation` (wallet refund, coupon slot, coins).
+   * `refund=false` skips the wallet money refund (coupon/coins are still released)
+   * and leaves paymentStatus untouched so the money trail stays honest.
+   */
+  async adminCancel(orderId: string, reason: string, refund: boolean) {
+    const order = await this.prisma.order.findUnique({ where: { id: orderId } });
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.status === OrderStatus.DELIVERED || order.status === OrderStatus.CANCELLED) {
+      throw new ConflictException(`Order is already ${order.status}`);
+    }
+    await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.order.updateMany({
+        where: { id: orderId, status: order.status },
+        data: { status: OrderStatus.CANCELLED },
+      });
+      if (claimed.count === 0) throw new ConflictException('The order status changed — please refresh and try again');
+      await tx.order.update({
+        where: { id: orderId },
+        data: {
+          cancelledAt: new Date(),
+          cancelReason: reason,
+          ...(refund && order.paymentStatus === PaymentStatus.PAID && { paymentStatus: PaymentStatus.REFUNDED }),
+          events: { create: { status: OrderStatus.CANCELLED, note: `[Admin] ${reason}` } },
+        },
+      });
+      await this.settleCancellation(tx, order, { skipWalletRefund: !refund });
+    });
+    return { previousStatus: order.status };
+  }
+
+  /**
    * One-tap reorder: rebuilds the cart from a past order, skipping anything the
    * kitchen has since removed and reporting exactly what was dropped.
    */
@@ -770,11 +803,12 @@ export class OrdersService {
    * never got that far has nothing to return. Runs inside the caller's
    * transaction so the status change and the refund commit together.
    */
-  private async settleCancellation(
+  async settleCancellation(
     tx: Prisma.TransactionClient,
     order: { id: string; userId: string; orderNumber: string; status: OrderStatus; paymentMethod: PaymentMethod; paymentStatus: PaymentStatus; totalAmount: number; coinsRedeemed: number; couponCode?: string | null },
+    opts: { skipWalletRefund?: boolean } = {},
   ) {
-    if (order.paymentMethod === PaymentMethod.WALLET && order.paymentStatus === PaymentStatus.PAID) {
+    if (!opts.skipWalletRefund && order.paymentMethod === PaymentMethod.WALLET && order.paymentStatus === PaymentStatus.PAID) {
       await this.customerWalletService.credit(order.userId, order.totalAmount, 'REFUND', {
         referenceId: order.id,
         description: `Refund for cancelled order #${order.orderNumber}`,

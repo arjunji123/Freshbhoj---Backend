@@ -109,6 +109,7 @@ export class ReviewsService {
 
     const where: Prisma.ReviewWhereInput = {
       kitchenId,
+      isHidden: false,
       ...(query.rating && { rating: query.rating }),
       ...(query.mealId && { mealId: query.mealId }),
     };
@@ -135,7 +136,7 @@ export class ReviewsService {
   ): Promise<Paginated<any>> {
     const page = query.page ?? 1;
     const limit = query.limit ?? 10;
-    const where: Prisma.ReviewWhereInput = { mealId, ...(query.rating && { rating: query.rating }) };
+    const where: Prisma.ReviewWhereInput = { mealId, isHidden: false, ...(query.rating && { rating: query.rating }) };
 
     const [rows, total] = await Promise.all([
       this.prisma.review.findMany({
@@ -170,11 +171,11 @@ export class ReviewsService {
     const [grouped, aggregate] = await Promise.all([
       this.prisma.review.groupBy({
         by: ['rating'],
-        where: { kitchenId },
+        where: { kitchenId, isHidden: false },
         _count: { rating: true },
       }),
       this.prisma.review.aggregate({
-        where: { kitchenId },
+        where: { kitchenId, isHidden: false },
         _avg: { rating: true },
         _count: { _all: true },
       }),
@@ -256,9 +257,9 @@ export class ReviewsService {
    * Ratings are denormalised onto kitchen/meal rows so every card can show a
    * rating without an aggregate query. Recomputed from source after each write.
    */
-  private async recalculateRatings(kitchenId: string, mealId?: string) {
+  async recalculateRatings(kitchenId: string, mealId?: string) {
     const kitchenAgg = await this.prisma.review.aggregate({
-      where: { kitchenId },
+      where: { kitchenId, isHidden: false },
       _avg: { rating: true },
       _count: { _all: true },
     });
@@ -273,7 +274,7 @@ export class ReviewsService {
 
     if (mealId) {
       const mealAgg = await this.prisma.review.aggregate({
-        where: { mealId },
+        where: { mealId, isHidden: false },
         _avg: { rating: true },
         _count: { _all: true },
       });

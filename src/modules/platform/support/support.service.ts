@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { getRuntimeOverride } from '../../../common/utils/runtime-config';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { getSupportWhatsapp } from '../../customer/orders/orders.constants';
 import { buildDefaultFaqs } from '../config/config.constants';
@@ -11,7 +12,7 @@ export class SupportService {
   /** Contact options for the Help screen. Values come from env; nothing is hard-coded or faked. */
   getContactChannels() {
     const whatsappNumber = getSupportWhatsapp();
-    const phone = process.env.SUPPORT_PHONE || whatsappNumber;
+    const phone = getRuntimeOverride<string>('support.phone') || process.env.SUPPORT_PHONE || whatsappNumber;
     return {
       whatsapp: whatsappNumber
         ? {
@@ -22,9 +23,9 @@ export class SupportService {
             )}`,
           }
         : null,
-      email: process.env.SUPPORT_EMAIL || 'support@freshbhoj.com',
+      email: getRuntimeOverride<string>('support.email') || process.env.SUPPORT_EMAIL || 'support@freshbhoj.com',
       phone,
-      hours: process.env.SUPPORT_HOURS || 'Every day, 8:00 AM – 11:00 PM IST',
+      hours: getRuntimeOverride<string>('support.hours') || process.env.SUPPORT_HOURS || 'Every day, 8:00 AM – 11:00 PM IST',
     };
   }
 

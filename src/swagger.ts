@@ -1,5 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { ADMIN_SWAGGER_MODULES } from './modules/admin/admin.module';
+import { ADMIN_BEARER, ADMIN_TAG_PREFIX } from './modules/admin/admin.constants';
 import { ApiErrorDto, ApiEnvelopeDto, PageMetaDto } from './common/dto/api-response.dto';
 
 /** Swagger UI assets, pinned. The CSP in `main.ts` allow-lists this origin. */
@@ -31,6 +33,24 @@ With \`OTP_DEV_MODE=true\` the OTP is always **123456**, and it is echoed back a
 ## Public vs personalised
 Endpoints tagged _public_ work signed-out, but personalise when a bearer token is
 present — favourites, kitchen follows and reel likes are filled in for that user.
+`.trim();
+
+const ADMIN_DESCRIPTION = `
+Owner-only admin API for the FreshBhoj /admin web panel. Not part of the customer API.
+
+## Login flow
+1. \`POST /admin/auth/login\` with \`{ "code": "<ADMIN_ACCESS_CODE>" }\`
+   -> \`data: { token, expiresAt, expiresInSeconds }\` (12 hours, no refresh).
+2. Click **Authorize**, paste the \`token\` (no "Bearer " prefix).
+3. \`GET /admin/dashboard/ping\` -> \`{ ok: true }\` verifies the token.
+
+Failures: 401 \`Invalid access code\`; 429 with \`retryAfterSeconds\` after 5 failures / 15 min / IP;
+503 \`ADMIN_NOT_CONFIGURED\` when the server has no access code.
+
+## Conventions
+Envelope \`{ success, statusCode, message, data }\`. Lists take \`page, limit(<=100), q, sort, order, from, to\`
+(IST days) and return \`data: { items, meta: { page, limit, total, totalPages, hasNextPage } }\`.
+Every mutation is written to the audit log. Responses are \`Cache-Control: no-store\`.
 `.trim();
 
 /**
@@ -87,6 +107,12 @@ export function setupSwagger(app: INestApplication, apiPrefix = 'api/v1'): void 
     extraModels: [ApiEnvelopeDto, ApiErrorDto, PageMetaDto],
   });
 
+  // Keep the user-API docs free of owner-admin routes (they live in /docs/admin).
+  for (const [path, item] of Object.entries(document.paths)) {
+    const tags: string[] = Object.values(item as any).flatMap((op: any) => op?.tags ?? []);
+    if (tags.some((t) => t.startsWith(ADMIN_TAG_PREFIX))) delete document.paths[path];
+  }
+
   const options = {
     customSiteTitle: 'FreshBhoj API',
     swaggerOptions: {
@@ -106,6 +132,31 @@ export function setupSwagger(app: INestApplication, apiPrefix = 'api/v1'): void 
       `${SWAGGER_CDN}/swagger-ui-standalone-preset.js`,
     ],
   };
+
+
+  // ── Separate owner-only document. Registered BEFORE the user docs so the more
+  // specific paths win over the `swagger` / `docs` static routes.
+  const adminConfig = new DocumentBuilder()
+    .setTitle('FreshBhoj Admin API — owner only')
+    .setDescription(ADMIN_DESCRIPTION)
+    .setVersion('1.0')
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        description: 'Token from POST /admin/auth/login (valid 12h)',
+      },
+      ADMIN_BEARER,
+    )
+    .build();
+  const adminDocument = SwaggerModule.createDocument(app, adminConfig, {
+    include: ADMIN_SWAGGER_MODULES,
+    extraModels: [ApiEnvelopeDto, ApiErrorDto, PageMetaDto],
+  });
+  const adminOptions = { ...options, customSiteTitle: 'FreshBhoj Admin API' };
+  SwaggerModule.setup(`${apiPrefix}/docs/admin`, app, adminDocument, adminOptions);
+  SwaggerModule.setup('swagger/admin', app, adminDocument, adminOptions);
 
   SwaggerModule.setup('swagger', app, document, options);
   SwaggerModule.setup(`${apiPrefix}/docs`, app, document, options);

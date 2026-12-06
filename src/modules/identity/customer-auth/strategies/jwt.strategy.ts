@@ -26,6 +26,10 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
   }
 
   async validate(payload: JwtPayload) {
+    // Defence in depth: admin/kitchen tokens are never customer tokens.
+    if ((payload as any).typ === 'admin' || (payload as any).aud) {
+      throw new UnauthorizedException('Invalid token');
+    }
     const user = await this.authService.validateUser(payload.sub);
 
     if (!user) {

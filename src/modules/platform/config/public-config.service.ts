@@ -40,7 +40,7 @@ export class PublicConfigService {
       currency: 'INR',
       deliveryFeeRs: PRICING.DELIVERY_FEE,
       freeDeliveryAboveRs: PRICING.FREE_DELIVERY_ABOVE,
-      taxRatePercent: PRICING.TAX_RATE * 100,
+      taxRatePercent: Math.round(PRICING.TAX_RATE * 10000) / 100,
       minOrderValueRs: PRICING.MIN_ORDER_VALUE,
       coins: {
         minOrderValueRs: PRICING.COINS_MIN_ORDER_VALUE,

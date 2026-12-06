@@ -64,8 +64,11 @@ import { SupportModule } from './modules/platform/support/support.module';
 import { PublicConfigModule } from './modules/platform/config/public-config.module';
 import { BhojuModule } from './modules/platform/bhoju/bhoju.module';
 import { ReferralModule } from './modules/platform/referral/referral.module';
+import { AppConfigModule } from './modules/platform/app-config/app-config.module';
 import { WebWaitlistModule } from './modules/platform/web-waitlist/web-waitlist.module';
 import { LegalModule } from './modules/platform/legal/legal.module';
+// ── Owner admin API (own token audience; see modules/admin/README.md) ───────
+import { AdminModule } from './modules/admin/admin.module';
 import appConfig from './config/app.config';
 import jwtConfig from './config/jwt.config';
 import redisConfig from './config/redis.config';
@@ -92,6 +95,7 @@ import geminiConfig from './config/gemini.config';
     UsersModule,
     UploadModule,
     WebWaitlistModule,
+    AppConfigModule,
 
     // ── Commerce / Discovery ─────────────────────────────────────────────────
     CatalogModule,
@@ -140,6 +144,9 @@ import geminiConfig from './config/gemini.config';
     WalletModule,
     AdsSuggestionsModule,
     PremiumModule,
+
+    // ── Owner admin API ───────────────────────────────────────────────────────
+    AdminModule,
   ],
   controllers: [AppController],
   providers: [

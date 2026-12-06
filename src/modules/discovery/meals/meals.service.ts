@@ -302,7 +302,7 @@ export class MealsService {
   }
 
   async listFavorites(userId: string, page = 1, limit = 20): Promise<Paginated<any>> {
-    const where: Prisma.FavoriteWhereInput = { userId };
+    const where: Prisma.FavoriteWhereInput = { userId, meal: { kitchen: { status: 'ACTIVE' } } };
 
     const [favorites, total] = await Promise.all([
       this.prisma.favorite.findMany({

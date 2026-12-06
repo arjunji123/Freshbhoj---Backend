@@ -291,7 +291,7 @@ export class KitchensService {
   }
 
   async listFollowed(userId: string, page = 1, limit = 20): Promise<Paginated<any>> {
-    const where: Prisma.KitchenFollowWhereInput = { userId };
+    const where: Prisma.KitchenFollowWhereInput = { userId, kitchen: { status: 'ACTIVE' } };
 
     const [follows, total] = await Promise.all([
       this.prisma.kitchenFollow.findMany({
