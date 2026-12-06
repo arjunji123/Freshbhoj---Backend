@@ -801,6 +801,24 @@ export class OrdersService {
     };
   }
 
+  private lastOnDemandPromotion = 0;
+
+  /**
+   * Serverless has no long-lived timer and the free Vercel plan only allows a daily cron, so due scheduled orders are
+   * also released when somebody is actually looking at orders (kitchen queue, customer's active orders). At most once
+   * a minute per instance, and it never fails the request it piggybacks on.
+   */
+  async promoteDueOnDemand(): Promise<void> {
+    if (process.env.NODE_ENV === 'test' || process.env.ORDER_CLEANUP_DISABLED === 'true') return;
+    if (Date.now() - this.lastOnDemandPromotion < 60_000) return;
+    this.lastOnDemandPromotion = Date.now();
+    try {
+      await this.promoteDueScheduledOrders({ batch: 20 });
+    } catch (err) {
+      this.logger.error(`On-demand scheduled-order promotion failed: ${err}`);
+    }
+  }
+
   /**
    * Releases SCHEDULED orders whose slot is within the lead window (config `orders.schedulePromoteLeadMins`) into
    * the kitchen's active queue (SCHEDULED -> PLACED). Idempotent and race-safe: each order is claimed with an atomic

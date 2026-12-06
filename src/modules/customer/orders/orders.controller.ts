@@ -66,6 +66,7 @@ export class OrdersController {
   @ApiOperation({ summary: 'Orders currently in flight (Home strip + tracking)' })
   @ApiEnvelopeArray(OrderDetailDto)
   async active(@CurrentUser() user: User) {
+    await this.ordersService.promoteDueOnDemand();
     return { message: 'Active orders fetched', data: await this.ordersService.findActive(user.id) };
   }
 

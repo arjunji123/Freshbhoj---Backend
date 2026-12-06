@@ -8,7 +8,7 @@
   ],
   "crons": [
     { "path": "/api/v1/cron/payout-batches", "schedule": "30 18 * * 0" },
-    { "path": "/api/v1/cron/scheduled-orders", "schedule": "*/5 * * * *" }
+    { "path": "/api/v1/cron/scheduled-orders", "schedule": "30 1 * * *" }
   ],
   "routes": [
     {

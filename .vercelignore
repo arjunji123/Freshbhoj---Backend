@@ -1,0 +1,7 @@
+# Local secrets and non-runtime files must never be uploaded by `vercel deploy`.
+.env
+.env.*
+test
+docs
+coverage
+dist

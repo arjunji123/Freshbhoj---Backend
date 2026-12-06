@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { KitchenAccount } from '@prisma/client';
 import { KitchenOrdersService } from './kitchen-orders.service';
+import { OrdersService } from '../../../customer/orders/orders.service';
 import { AdvanceOrderStatusDto, KitchenOrderQueryDto } from './dto/kitchen-orders.dto';
 import { KitchenOrderCardDto } from './dto/kitchen-orders.response.dto';
 import { KitchenAuthGuard } from '../../../identity/kitchen-auth/guards/kitchen-auth.guard';
@@ -20,7 +21,10 @@ import { KitchenScope } from '../../../../common/decorators/kitchen-scope.decora
 @KitchenScope()
 @Controller('partner/orders')
 export class KitchenOrdersController {
-  constructor(private readonly kitchenOrdersService: KitchenOrdersService) {}
+  constructor(
+    private readonly kitchenOrdersService: KitchenOrdersService,
+    private readonly orders: OrdersService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'Your kitchen’s orders, newest first' })
@@ -42,6 +46,7 @@ export class KitchenOrdersController {
   })
   @ApiEnvelopeArray(KitchenOrderCardDto)
   async findIncoming(@CurrentKitchenAccount() account: KitchenAccount) {
+    await this.orders.promoteDueOnDemand();
     return {
       message: 'Incoming orders fetched',
       data: await this.kitchenOrdersService.findIncoming(account.id),
@@ -55,6 +60,7 @@ export class KitchenOrdersController {
   })
   @ApiEnvelopeArray(KitchenOrderCardDto)
   async findScheduled(@CurrentKitchenAccount() account: KitchenAccount) {
+    await this.orders.promoteDueOnDemand();
     return { message: 'Scheduled orders fetched', data: await this.kitchenOrdersService.findScheduled(account.id) };
   }
 
