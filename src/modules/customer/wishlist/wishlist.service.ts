@@ -1,3 +1,4 @@
+import { activeKitchenWhere } from '../../../common/utils/demo';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -19,7 +20,7 @@ export class WishlistService {
   // ── Meals ────────────────────────────────────────────────────────────────
 
   async listMeals(userId: string, page = 1, limit = 20): Promise<Paginated<any>> {
-    const where: Prisma.FavoriteWhereInput = { userId, meal: { kitchen: { status: 'ACTIVE' } } };
+    const where: Prisma.FavoriteWhereInput = { userId, meal: { kitchen: activeKitchenWhere() } };
 
     const [rows, total] = await Promise.all([
       this.prisma.favorite.findMany({
@@ -38,7 +39,7 @@ export class WishlistService {
 
   async toggleMeal(userId: string, mealId: string) {
     const meal = await this.prisma.meal.findFirst({
-      where: { id: mealId, kitchen: { status: 'ACTIVE' } },
+      where: { id: mealId, kitchen: activeKitchenWhere() },
       select: { id: true },
     });
     if (!meal) throw new NotFoundException('Meal not found');

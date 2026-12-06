@@ -1,3 +1,4 @@
+import { activeKitchenWhere } from '../../../common/utils/demo';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ratingOrNull } from '../../../common/utils/rating';
 import { Prisma, ReelCampaignStatus, ReelStatus } from '@prisma/client';
@@ -111,7 +112,7 @@ export class ReelsService {
     const where: Prisma.ReelWhereInput = {
       status: ReelStatus.PUBLISHED,
       isPaused: false,
-      kitchen: { status: 'ACTIVE' },
+      kitchen: activeKitchenWhere(),
       ...(query.kitchenId && { kitchenId: query.kitchenId }),
       ...(query.cuisineId && { meal: { cuisineId: query.cuisineId } }),
       ...(await this.searchWhere(query.q)),
@@ -244,7 +245,7 @@ export class ReelsService {
     const reel = await this.prisma.reel.findFirst({
       // Same visibility rule as the feed — a reel from a kitchen that isn't
       // ACTIVE, or one the kitchen has paused, must not be reachable by id.
-      where: { id: reelId, status: ReelStatus.PUBLISHED, isPaused: false, kitchen: { status: 'ACTIVE' } },
+      where: { id: reelId, status: ReelStatus.PUBLISHED, isPaused: false, kitchen: activeKitchenWhere() },
       select: REEL_SELECT,
     });
     if (!reel) throw new NotFoundException('Reel not found');
@@ -343,7 +344,7 @@ export class ReelsService {
     // went inactive) must not leak back into the list.
     const where: Prisma.ReelSaveWhereInput = {
       userId,
-      reel: { status: ReelStatus.PUBLISHED, isPaused: false, kitchen: { status: 'ACTIVE' } },
+      reel: { status: ReelStatus.PUBLISHED, isPaused: false, kitchen: activeKitchenWhere() },
     };
 
     const [saves, total] = await Promise.all([
@@ -450,7 +451,7 @@ export class ReelsService {
 
   private async assertExists(reelId: string) {
     const exists = await this.prisma.reel.findFirst({
-      where: { id: reelId, status: ReelStatus.PUBLISHED, isPaused: false, kitchen: { status: 'ACTIVE' } },
+      where: { id: reelId, status: ReelStatus.PUBLISHED, isPaused: false, kitchen: activeKitchenWhere() },
       select: { id: true },
     });
     if (!exists) throw new NotFoundException('Reel not found');

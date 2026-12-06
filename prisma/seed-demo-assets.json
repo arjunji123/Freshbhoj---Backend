@@ -1,0 +1,433 @@
+{
+  "kitchens": {
+    "thali": {
+      "logo": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541498/freshbhoj/demo/thali/logo.jpg",
+      "cover": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541499/freshbhoj/demo/thali/cover.jpg",
+      "meals": {
+        "dal_makhani": {
+          "name": "Dal Makhani",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541501/freshbhoj/demo/thali/dal_makhani.jpg"
+          ]
+        },
+        "paneer_butter_masala": {
+          "name": "Paneer Butter Masala",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541502/freshbhoj/demo/thali/paneer_butter_masala.jpg"
+          ]
+        },
+        "rajma_chawal": {
+          "name": "Rajma Chawal",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541503/freshbhoj/demo/thali/rajma_chawal.jpg"
+          ]
+        },
+        "chole_bhature": {
+          "name": "Chole Bhature",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541505/freshbhoj/demo/thali/chole_bhature.jpg"
+          ]
+        },
+        "roti_basket": {
+          "name": "Fresh Tawa Roti",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541506/freshbhoj/demo/thali/roti_basket.jpg"
+          ]
+        },
+        "veg_thali": {
+          "name": "Veg Thali with Dal, Sabzi & Rice",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541507/freshbhoj/demo/thali/veg_thali.jpg"
+          ]
+        },
+        "north_indian_thali": {
+          "name": "North Indian Thali",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541508/freshbhoj/demo/thali/north_indian_thali.jpg"
+          ]
+        },
+        "kadhai_paneer": {
+          "name": "Kadhai Paneer",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541509/freshbhoj/demo/thali/kadhai_paneer.jpg"
+          ]
+        },
+        "paratha": {
+          "name": "Lachha Paratha",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541510/freshbhoj/demo/thali/paratha.jpg"
+          ]
+        },
+        "dal_chawal": {
+          "name": "Dal Jeera Rice",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541511/freshbhoj/demo/thali/dal_chawal.jpg"
+          ]
+        }
+      },
+      "reels": [
+        {
+          "video": "https://res.cloudinary.com/dfhzted2d/video/upload/q_auto/v1796541512/freshbhoj/demo/thali/reel1.mp4",
+          "thumbnail": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541514/freshbhoj/demo/thali/reel1.jpg",
+          "caption": "Hot Dal Makhani and rice, ready to serve"
+        },
+        {
+          "video": "https://res.cloudinary.com/dfhzted2d/video/upload/q_auto/v1796541515/freshbhoj/demo/thali/reel2.mp4",
+          "thumbnail": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541517/freshbhoj/demo/thali/reel2.jpg",
+          "caption": "Curry served in brass karahi"
+        },
+        {
+          "video": "https://res.cloudinary.com/dfhzted2d/video/upload/q_auto/v1796541519/freshbhoj/demo/thali/reel3.mp4",
+          "thumbnail": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541521/freshbhoj/demo/thali/reel3.jpg",
+          "caption": "A full North Indian thali, ghar jaisa"
+        }
+      ],
+      "stories": [
+        "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541522/freshbhoj/demo/thali/story1.jpg",
+        "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541523/freshbhoj/demo/thali/story2.jpg"
+      ]
+    },
+    "mithai": {
+      "logo": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541524/freshbhoj/demo/mithai/logo.jpg",
+      "cover": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541525/freshbhoj/demo/mithai/cover.jpg",
+      "meals": {
+        "gulab_jamun": {
+          "name": "Gulab Jamun",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541526/freshbhoj/demo/mithai/gulab_jamun.jpg"
+          ]
+        },
+        "jalebi": {
+          "name": "Jalebi",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541527/freshbhoj/demo/mithai/jalebi.jpg"
+          ]
+        },
+        "rasgulla": {
+          "name": "Rasgulla",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541528/freshbhoj/demo/mithai/rasgulla.jpg"
+          ]
+        },
+        "motichoor_laddu": {
+          "name": "Motichoor Ladoo",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541529/freshbhoj/demo/mithai/motichoor_laddu.jpg"
+          ]
+        },
+        "chocolate_cake": {
+          "name": "Chocolate Truffle Cake",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541530/freshbhoj/demo/mithai/chocolate_cake.jpg"
+          ]
+        },
+        "brownie": {
+          "name": "Fudgy Chocolate Brownie",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541531/freshbhoj/demo/mithai/brownie.jpg"
+          ]
+        },
+        "coconut_laddu": {
+          "name": "Coconut Ladoo",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541532/freshbhoj/demo/mithai/coconut_laddu.jpg"
+          ]
+        },
+        "kesar_phirni": {
+          "name": "Kesar Phirni",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541533/freshbhoj/demo/mithai/kesar_phirni.jpg"
+          ]
+        },
+        "cupcake": {
+          "name": "Chocolate Cream Pastry",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541534/freshbhoj/demo/mithai/cupcake.jpg"
+          ]
+        }
+      },
+      "reels": [
+        {
+          "video": "https://res.cloudinary.com/dfhzted2d/video/upload/q_auto/v1796541535/freshbhoj/demo/mithai/reel1.mp4",
+          "thumbnail": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541538/freshbhoj/demo/mithai/reel1.jpg",
+          "caption": "Gulab jamun fresh from the syrup"
+        },
+        {
+          "video": "https://res.cloudinary.com/dfhzted2d/video/upload/q_auto/v1796541540/freshbhoj/demo/mithai/reel2.mp4",
+          "thumbnail": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541542/freshbhoj/demo/mithai/reel2.jpg",
+          "caption": "Crispy jalebi frying live"
+        },
+        {
+          "video": "https://res.cloudinary.com/dfhzted2d/video/upload/q_auto/v1796541543/freshbhoj/demo/mithai/reel3.mp4",
+          "thumbnail": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541545/freshbhoj/demo/mithai/reel3.jpg",
+          "caption": "Frosting a chocolate layer cake"
+        }
+      ],
+      "stories": [
+        "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541545/freshbhoj/demo/mithai/story1.jpg",
+        "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541546/freshbhoj/demo/mithai/story2.jpg"
+      ]
+    },
+    "drinks": {
+      "logo": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541547/freshbhoj/demo/drinks/logo.jpg",
+      "cover": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541548/freshbhoj/demo/drinks/cover.jpg",
+      "meals": {
+        "mango_lassi": {
+          "name": "Mango Lassi",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541550/freshbhoj/demo/drinks/mango_lassi.jpg"
+          ]
+        },
+        "orange_juice": {
+          "name": "Fresh Orange Juice",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541551/freshbhoj/demo/drinks/orange_juice.jpg"
+          ]
+        },
+        "strawberry_smoothie": {
+          "name": "Strawberry Smoothie",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541551/freshbhoj/demo/drinks/strawberry_smoothie.jpg"
+          ]
+        },
+        "cold_coffee": {
+          "name": "Cold Coffee",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541552/freshbhoj/demo/drinks/cold_coffee.jpg"
+          ]
+        },
+        "chocolate_shake": {
+          "name": "Chocolate Shake",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541554/freshbhoj/demo/drinks/chocolate_shake.jpg"
+          ]
+        },
+        "masala_chai": {
+          "name": "Masala Chai",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541555/freshbhoj/demo/drinks/masala_chai.jpg"
+          ]
+        },
+        "nimbu_pani": {
+          "name": "Nimbu Pani",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541556/freshbhoj/demo/drinks/nimbu_pani.jpg"
+          ]
+        },
+        "watermelon_juice": {
+          "name": "Watermelon Juice",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541557/freshbhoj/demo/drinks/watermelon_juice.jpg"
+          ]
+        },
+        "green_smoothie": {
+          "name": "Green Detox Smoothie",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541558/freshbhoj/demo/drinks/green_smoothie.jpg"
+          ]
+        },
+        "strawberry_shake": {
+          "name": "Strawberry Shake",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541559/freshbhoj/demo/drinks/strawberry_shake.jpg"
+          ]
+        }
+      },
+      "reels": [
+        {
+          "video": "https://res.cloudinary.com/dfhzted2d/video/upload/q_auto/v1796541560/freshbhoj/demo/drinks/reel1.mp4",
+          "thumbnail": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541562/freshbhoj/demo/drinks/reel1.jpg",
+          "caption": "Masala chai, cardamom and clove"
+        },
+        {
+          "video": "https://res.cloudinary.com/dfhzted2d/video/upload/q_auto/v1796541562/freshbhoj/demo/drinks/reel2.mp4",
+          "thumbnail": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541564/freshbhoj/demo/drinks/reel2.jpg",
+          "caption": "Fresh juice, poured chilled"
+        },
+        {
+          "video": "https://res.cloudinary.com/dfhzted2d/video/upload/q_auto/v1796541565/freshbhoj/demo/drinks/reel3.mp4",
+          "thumbnail": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541566/freshbhoj/demo/drinks/reel3.jpg",
+          "caption": "Pouring a creamy smoothie"
+        }
+      ],
+      "stories": [
+        "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541567/freshbhoj/demo/drinks/story1.jpg",
+        "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541568/freshbhoj/demo/drinks/story2.jpg"
+      ]
+    },
+    "fit": {
+      "logo": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541569/freshbhoj/demo/fit/logo.jpg",
+      "cover": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541570/freshbhoj/demo/fit/cover.jpg",
+      "meals": {
+        "salad_bowl": {
+          "name": "Protein Salad Bowl",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541571/freshbhoj/demo/fit/salad_bowl.jpg"
+          ]
+        },
+        "quinoa_bowl": {
+          "name": "Quinoa Egg Bowl",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541573/freshbhoj/demo/fit/quinoa_bowl.jpg"
+          ]
+        },
+        "buddha_bowl": {
+          "name": "Buddha Bowl",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541574/freshbhoj/demo/fit/buddha_bowl.jpg"
+          ]
+        },
+        "sprouts_salad": {
+          "name": "Sprouts Salad",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541575/freshbhoj/demo/fit/sprouts_salad.jpg"
+          ]
+        },
+        "grilled_chicken_salad": {
+          "name": "Grilled Chicken Salad",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541576/freshbhoj/demo/fit/grilled_chicken_salad.jpg"
+          ]
+        },
+        "smoothie_bowl": {
+          "name": "Berry Smoothie Bowl",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541579/freshbhoj/demo/fit/smoothie_bowl.jpg"
+          ]
+        },
+        "oats_bowl": {
+          "name": "Oats with Banana and Berries",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541580/freshbhoj/demo/fit/oats_bowl.jpg"
+          ]
+        },
+        "grilled_paneer": {
+          "name": "Grilled Paneer Skewers",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541581/freshbhoj/demo/fit/grilled_paneer.jpg"
+          ]
+        },
+        "paneer_tikka": {
+          "name": "Paneer Tikka",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541583/freshbhoj/demo/fit/paneer_tikka.jpg"
+          ]
+        },
+        "boiled_eggs": {
+          "name": "Boiled Egg Protein Plate",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541584/freshbhoj/demo/fit/boiled_eggs.jpg"
+          ]
+        }
+      },
+      "reels": [
+        {
+          "video": "https://res.cloudinary.com/dfhzted2d/video/upload/q_auto/v1796541585/freshbhoj/demo/fit/reel1.mp4",
+          "thumbnail": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541586/freshbhoj/demo/fit/reel1.jpg",
+          "caption": "Fresh salad prep"
+        },
+        {
+          "video": "https://res.cloudinary.com/dfhzted2d/video/upload/q_auto/v1796541588/freshbhoj/demo/fit/reel2.mp4",
+          "thumbnail": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541590/freshbhoj/demo/fit/reel2.jpg",
+          "caption": "Tossing a crunchy cucumber-onion salad"
+        },
+        {
+          "video": "https://res.cloudinary.com/dfhzted2d/video/upload/q_auto/v1796541593/freshbhoj/demo/fit/reel3.mp4",
+          "thumbnail": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541596/freshbhoj/demo/fit/reel3.jpg",
+          "caption": "Fresh greens, bowl ready"
+        }
+      ],
+      "stories": [
+        "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541600/freshbhoj/demo/fit/story1.jpg",
+        "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541602/freshbhoj/demo/fit/story2.jpg"
+      ]
+    },
+    "southstreet": {
+      "logo": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541603/freshbhoj/demo/southstreet/logo.jpg",
+      "cover": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541604/freshbhoj/demo/southstreet/cover.jpg",
+      "meals": {
+        "masala_dosa": {
+          "name": "Masala Dosa",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541606/freshbhoj/demo/southstreet/masala_dosa.jpg"
+          ]
+        },
+        "idli_sambar": {
+          "name": "Idli Sambar",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541608/freshbhoj/demo/southstreet/idli_sambar.jpg"
+          ]
+        },
+        "medu_vada": {
+          "name": "Medu Vada",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541610/freshbhoj/demo/southstreet/medu_vada.jpg"
+          ]
+        },
+        "veg_biryani": {
+          "name": "Veg Biryani",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541611/freshbhoj/demo/southstreet/veg_biryani.jpg"
+          ]
+        },
+        "momos": {
+          "name": "Steamed Veg Momos",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541612/freshbhoj/demo/southstreet/momos.jpg"
+          ]
+        },
+        "pav_bhaji": {
+          "name": "Pav Bhaji",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541614/freshbhoj/demo/southstreet/pav_bhaji.jpg"
+          ]
+        },
+        "pani_puri": {
+          "name": "Pani Puri",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541615/freshbhoj/demo/southstreet/pani_puri.jpg"
+          ]
+        },
+        "samosa": {
+          "name": "Samosa",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541616/freshbhoj/demo/southstreet/samosa.jpg"
+          ]
+        },
+        "vada_pav": {
+          "name": "Vada Pav",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541617/freshbhoj/demo/southstreet/vada_pav.jpg"
+          ]
+        },
+        "chicken_biryani": {
+          "name": "Chicken Biryani",
+          "urls": [
+            "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541618/freshbhoj/demo/southstreet/chicken_biryani.jpg"
+          ]
+        }
+      },
+      "reels": [
+        {
+          "video": "https://res.cloudinary.com/dfhzted2d/video/upload/q_auto/v1796541619/freshbhoj/demo/southstreet/reel1.mp4",
+          "thumbnail": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541621/freshbhoj/demo/southstreet/reel1.jpg",
+          "caption": "Pani puri, tangy and crunchy"
+        },
+        {
+          "video": "https://res.cloudinary.com/dfhzted2d/video/upload/q_auto/v1796541622/freshbhoj/demo/southstreet/reel2.mp4",
+          "thumbnail": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541623/freshbhoj/demo/southstreet/reel2.jpg",
+          "caption": "Biryani topped with crispy onions and papad"
+        },
+        {
+          "video": "https://res.cloudinary.com/dfhzted2d/video/upload/q_auto/v1796541625/freshbhoj/demo/southstreet/reel3.mp4",
+          "thumbnail": "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541626/freshbhoj/demo/southstreet/reel3.jpg",
+          "caption": "Vada pav being built"
+        }
+      ],
+      "stories": [
+        "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541627/freshbhoj/demo/southstreet/story1.jpg",
+        "https://res.cloudinary.com/dfhzted2d/image/upload/f_auto,q_auto/v1796541628/freshbhoj/demo/southstreet/story2.jpg"
+      ]
+    }
+  }
+}

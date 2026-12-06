@@ -1,3 +1,4 @@
+import { activeKitchenWhere } from '../../../common/utils/demo';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
@@ -251,7 +252,7 @@ export class BhojuService {
 
     const base: Prisma.MealWhereInput = {
       isAvailable: true,
-      kitchen: { status: 'ACTIVE', ...(city ? { city: { equals: city, mode: 'insensitive' } } : {}) },
+      kitchen: { ...activeKitchenWhere(), ...(city ? { city: { equals: city, mode: 'insensitive' } } : {}) },
       AND: and,
     };
     const tokenWhere: Prisma.MealWhereInput | null = tokens.length

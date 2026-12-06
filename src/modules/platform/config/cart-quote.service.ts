@@ -1,3 +1,4 @@
+import { activeKitchenWhere } from '../../../common/utils/demo';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -29,7 +30,7 @@ export class CartQuoteService {
   async quote(dto: CartQuoteDto) {
     const mealIds = Array.from(new Set(dto.items.map((i) => i.mealId)));
     const meals = await this.prisma.meal.findMany({
-      where: { id: { in: mealIds }, kitchen: { status: 'ACTIVE' } },
+      where: { id: { in: mealIds }, kitchen: activeKitchenWhere() },
       select: {
         id: true, name: true, images: true, price: true, mrp: true, foodType: true, isAvailable: true, kitchenId: true,
         customizationGroups: { select: { name: true, isRequired: true, minSelect: true, maxSelect: true, options: { select: { id: true, name: true, priceDelta: true, isAvailable: true } } } },

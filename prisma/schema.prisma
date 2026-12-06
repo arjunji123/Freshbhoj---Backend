@@ -354,6 +354,9 @@ model Kitchen {
   coverImage  String?
   isVerified  Boolean       @default(false)
   status      KitchenStatus @default(ACTIVE)
+  /// Curated demo kitchen (see prisma/seed-demo.ts). Hidden from every public/customer
+  /// surface unless env SHOW_DEMO_DATA=true — use `activeKitchenWhere()` (common/utils/demo.ts).
+  isDemo      Boolean       @default(false)
 
   // Trust / quality signals
   fssaiLicense  String?
@@ -420,6 +423,7 @@ model Kitchen {
 
   @@index([status, city])
   @@index([isVerified])
+  @@index([isDemo])
   @@map("kitchens")
 }
 

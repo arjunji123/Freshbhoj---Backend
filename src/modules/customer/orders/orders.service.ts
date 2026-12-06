@@ -1,3 +1,4 @@
+import { demoKitchenWhere, isKitchenCustomerVisible } from '../../../common/utils/demo';
 import {
   BadRequestException,
   ConflictException,
@@ -100,7 +101,7 @@ export class OrdersService {
       operatingHours: kitchen.operatingHours,
       holidayOverride: kitchen.holidayOverrides?.[0] ?? null,
     });
-    if (kitchen.status !== 'ACTIVE' || !kitchen.isAcceptingOrders || !kitchenOpen) {
+    if (!isKitchenCustomerVisible(kitchen) || !kitchen.isAcceptingOrders || !kitchenOpen) {
       throw new BadRequestException(`${kitchen.name} is not accepting orders right now`);
     }
 
@@ -613,7 +614,7 @@ export class OrdersService {
 
     const mealIds = order.items.map((i) => i.mealId).filter((id): id is string => Boolean(id));
     const meals = await this.prisma.meal.findMany({
-      where: { id: { in: mealIds }, isAvailable: true },
+      where: { id: { in: mealIds }, isAvailable: true, kitchen: demoKitchenWhere() },
       select: {
         id: true,
         kitchenId: true,

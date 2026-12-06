@@ -1,3 +1,4 @@
+import { activeKitchenWhere } from '../../../common/utils/demo';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -34,7 +35,7 @@ export class StoriesService {
         city: { equals: city, mode: 'insensitive' },
         isActive: true,
         expiresAt: { gt: now },
-        kitchen: { status: 'ACTIVE' },
+        kitchen: activeKitchenWhere(),
       },
       orderBy: [{ createdAt: 'asc' }],
       take: 500,
@@ -161,8 +162,8 @@ export class StoriesService {
   }
 
   async getForKitchen(kitchenId: string, userId?: string) {
-    const kitchen = await this.prisma.kitchen.findUnique({
-      where: { id: kitchenId },
+    const kitchen = await this.prisma.kitchen.findFirst({
+      where: { id: kitchenId, ...activeKitchenWhere() },
       select: { id: true, city: true },
     });
     if (!kitchen) throw new NotFoundException('Kitchen not found');
@@ -289,7 +290,7 @@ export class StoriesService {
   /** A story is only interactable while it is active, unexpired and its kitchen is live. */
   private async assertLive(storyId: string) {
     const story = await this.prisma.kitchenStory.findFirst({
-      where: { id: storyId, isActive: true, expiresAt: { gt: new Date() }, kitchen: { status: 'ACTIVE' } },
+      where: { id: storyId, isActive: true, expiresAt: { gt: new Date() }, kitchen: activeKitchenWhere() },
       select: { id: true },
     });
     if (!story) throw new NotFoundException('Story not found');

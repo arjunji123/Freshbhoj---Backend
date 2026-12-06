@@ -11,6 +11,8 @@ export default registerAs('app', () => ({
   adminSecret: process.env.ADMIN_SECRET,
   /** Online payments / wallet money-in. Off until a real gateway verifies payments server-side. */
   paymentsEnabled: process.env.PAYMENTS_ENABLED === 'true',
+  /** Show curated demo kitchens (Kitchen.isDemo) to customers. Off by default. See common/utils/demo.ts. */
+  showDemoData: process.env.SHOW_DEMO_DATA === 'true',
   otp: {
     expiryMinutes: parseInt(process.env.OTP_EXPIRY_MINUTES, 10) || 10,
     maxAttempts: parseInt(process.env.OTP_MAX_ATTEMPTS, 10) || 5,

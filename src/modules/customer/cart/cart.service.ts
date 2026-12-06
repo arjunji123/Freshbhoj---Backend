@@ -1,3 +1,4 @@
+import { demoKitchenWhere, isKitchenCustomerVisible } from '../../../common/utils/demo';
 import {
   BadRequestException,
   ConflictException,
@@ -43,6 +44,7 @@ function cartItemInclude() {
             closesAt: true,
             isAcceptingOrders: true,
             status: true,
+            isDemo: true,
             operatingHours: {
               select: {
                 dayOfWeek: true,
@@ -99,7 +101,7 @@ export class CartService {
   async getCart(userId: string) {
     const cart = await this.ensureCart(userId);
     const items = await this.prisma.cartItem.findMany({
-      where: { cartId: cart.id },
+      where: { cartId: cart.id, meal: { kitchen: demoKitchenWhere() } },
       include: cartItemInclude(),
       orderBy: { createdAt: 'asc' },
     });
@@ -128,7 +130,7 @@ export class CartService {
         id: true,
         kitchenId: true,
         isAvailable: true,
-        kitchen: { select: { status: true } },
+        kitchen: { select: { status: true, isDemo: true } },
         customizationGroups: {
           select: { id: true, name: true, isRequired: true, minSelect: true, maxSelect: true, options: { select: { id: true, isAvailable: true } } },
         },
@@ -136,7 +138,7 @@ export class CartService {
     });
 
     if (!meal) throw new NotFoundException('Meal not found');
-    if (!meal.isAvailable || meal.kitchen.status !== 'ACTIVE') throw new BadRequestException('This meal is not available right now');
+    if (!meal.isAvailable || !isKitchenCustomerVisible(meal.kitchen)) throw new BadRequestException('This meal is not available right now');
 
     this.assertValidCustomizations(meal, dto.customizationIds ?? []);
 
@@ -323,7 +325,7 @@ export class CartService {
   async getDetailedItems(userId: string): Promise<CartItemRow[]> {
     const cart = await this.ensureCart(userId);
     return this.prisma.cartItem.findMany({
-      where: { cartId: cart.id },
+      where: { cartId: cart.id, meal: { kitchen: demoKitchenWhere() } },
       include: cartItemInclude(),
       orderBy: { createdAt: 'asc' },
     });

@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger, InternalServerErrorException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as admin from 'firebase-admin';
+import { v2 as cloudinary } from 'cloudinary';
 import { v4 as uuidv4 } from 'uuid';
 import * as path from 'path';
 import { assertFileContentMatches } from './file-sniff';
@@ -16,6 +17,9 @@ export class UploadService {
   private readonly bucketName: string;
   private readonly cdnUrl: string;
   private readonly configured: boolean;
+  private readonly cloudinaryOn: boolean;
+  private readonly cloudName: string;
+  private readonly rootFolder: string;
 
   constructor(private readonly configService: ConfigService) {
     this.bucketName = this.configService.get<string>('firebase.storageBucket', '');
@@ -24,9 +28,20 @@ export class UploadService {
     const projectId = this.configService.get<string>('firebase.projectId', '');
     const clientEmail = this.configService.get<string>('firebase.clientEmail', '');
     const privateKey = this.configService.get<string>('firebase.privateKey', '');
-    this.configured = Boolean(projectId && clientEmail && privateKey && this.bucketName);
+    const cloudinaryUrl = this.configService.get<string>('cloudinary.url', '');
+    this.rootFolder = this.configService.get<string>('cloudinary.rootFolder', 'freshbhoj');
+    this.cloudinaryOn = Boolean(cloudinaryUrl);
+    this.cloudName = '';
+    if (this.cloudinaryOn) {
+      const m = cloudinaryUrl.match(/^cloudinary:\/\/([^:]+):([^@]+)@(.+)$/);
+      if (!m) throw new Error('CLOUDINARY_URL must look like cloudinary://<api_key>:<api_secret>@<cloud_name>');
+      this.cloudName = m[3];
+      cloudinary.config({ cloud_name: m[3], api_key: m[1], api_secret: m[2], secure: true });
+    }
+    // With Cloudinary on, Firebase is never used for new uploads.
+    this.configured = this.cloudinaryOn || Boolean(projectId && clientEmail && privateKey && this.bucketName);
 
-    if (this.configured && !admin.apps.length) {
+    if (!this.cloudinaryOn && this.configured && !admin.apps.length) {
       admin.initializeApp({
         credential: admin.credential.cert({ projectId, clientEmail, privateKey }),
         storageBucket: this.bucketName,
@@ -95,7 +110,7 @@ export class UploadService {
    */
   normalizeOwnedUrl(url: string, accountId: string): string {
     const normalized = this.normalizeStoredUrl(url);
-    const key = this.extractKeyFromUrl(normalized);
+    const key = this.logicalKey(normalized);
     if (key && PRIVATE_KEY_PATTERN.test(key) && !key.startsWith(`kitchens/${accountId}/`)) {
       throw new BadRequestException('That file was not uploaded by your account');
     }
@@ -109,6 +124,7 @@ export class UploadService {
   async getSignedReadUrl(url: string | null | undefined, ttlSeconds = 15 * 60): Promise<string | null> {
     if (!url) return null;
     if (!this.configured) return url;
+    if (this.cloudinaryOn) return this.cloudinarySignedReadUrl(url, ttlSeconds);
     const key = this.extractKeyFromUrl(this.normalizeStoredUrl(url));
     if (!key || !PRIVATE_KEY_PATTERN.test(key)) return url;
     try {
@@ -146,6 +162,8 @@ export class UploadService {
       return placeholder;
     }
 
+    if (this.cloudinaryOn) return this.uploadToCloudinary(buffer, key, contentType, isPrivate);
+
     try {
       const bucket = admin.storage().bucket();
       const file = bucket.file(key);
@@ -172,6 +190,7 @@ export class UploadService {
 
   async deleteFile(url: string): Promise<void> {
     if (!this.configured) return;
+    if (this.cloudinaryOn) return this.cloudinaryDelete(url);
 
     const key = this.extractKeyFromUrl(url);
     if (!key) return;
@@ -181,6 +200,117 @@ export class UploadService {
       this.logger.log(`File deleted from Firebase Storage: ${key}`);
     } catch (error) {
       this.logger.error('Firebase Storage delete failed:', error.message);
+    }
+  }
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // Cloudinary
+  //
+  // Layout (one root folder per environment, see CLOUDINARY_ROOT_FOLDER):
+  //   <root>/users/profile-images/<userId>/<uuid>
+  //   <root>/kitchens/<accountId>/<purpose>/<uuid>      purpose = menu-photo, reel-video, story, logo, ...
+  //   <root>/kitchens/<accountId>/document/...          PRIVATE (type=authenticated, signed reads only)
+  //   <root>/demo/...                                   seeded demo media (not written by this service)
+  // ──────────────────────────────────────────────────────────────────────────
+
+  private static readonly CLD_URL =
+    /^https:\/\/res\.cloudinary\.com\/([^/]+)\/(image|video|raw)\/(upload|authenticated)\/(?:[^/]+\/)*?v\d+\/(.+)$/;
+
+  private parseCloudinaryUrl(url: string) {
+    const m = UploadService.CLD_URL.exec(this.normalizeStoredUrl(url));
+    if (!m || m[1] !== this.cloudName) return null;
+    const resourceType = m[2] as 'image' | 'video' | 'raw';
+    const type = m[3] as 'upload' | 'authenticated';
+    let publicId = decodeURIComponent(m[4]);
+    let format = '';
+    if (resourceType !== 'raw') {
+      const dot = publicId.lastIndexOf('.');
+      if (dot > publicId.lastIndexOf('/')) {
+        format = publicId.slice(dot + 1);
+        publicId = publicId.slice(0, dot);
+      }
+    }
+    return { resourceType, type, publicId, format };
+  }
+
+  /** Key without the environment root folder, e.g. `kitchens/<id>/document/<uuid>`. */
+  private logicalKey(url: string): string | null {
+    if (this.cloudinaryOn) {
+      const p = this.parseCloudinaryUrl(url);
+      if (!p) return null;
+      return p.publicId.startsWith(`${this.rootFolder}/`) ? p.publicId.slice(this.rootFolder.length + 1) : p.publicId;
+    }
+    return this.extractKeyFromUrl(url);
+  }
+
+  private async uploadToCloudinary(
+    buffer: Buffer,
+    key: string,
+    contentType: string,
+    isPrivate: boolean,
+  ): Promise<string> {
+    const resourceType: 'image' | 'video' | 'raw' = contentType.startsWith('image/')
+      ? 'image'
+      : contentType.startsWith('video/')
+        ? 'video'
+        : 'raw';
+    // Raw files keep their extension in the public id; images/videos carry it in the URL format.
+    const ext = path.extname(key);
+    const publicId = `${this.rootFolder}/${resourceType === 'raw' ? key : key.slice(0, key.length - ext.length)}`;
+    try {
+      const result: any = await new Promise((resolve, reject) => {
+        const stream = cloudinary.uploader.upload_stream(
+          {
+            public_id: publicId,
+            resource_type: resourceType,
+            type: isPrivate ? 'authenticated' : 'upload',
+            overwrite: false,
+            unique_filename: false,
+            use_filename: false,
+          },
+          (err, res) => (err ? reject(err) : resolve(res)),
+        );
+        stream.end(buffer);
+      });
+      let url: string = result.secure_url;
+      // Public media: let Cloudinary pick the best format/quality per device (cuts bandwidth a lot).
+      if (!isPrivate && resourceType !== 'raw') {
+        url = url.replace('/upload/', resourceType === 'image' ? '/upload/f_auto,q_auto/' : '/upload/q_auto/');
+      }
+      this.logger.log(`File uploaded to Cloudinary: ${result.public_id}`);
+      return url;
+    } catch (error) {
+      this.logger.error(`Cloudinary upload failed: ${(error as Error)?.message}`);
+      throw new InternalServerErrorException('Failed to upload file. Please try again.');
+    }
+  }
+
+  private cloudinarySignedReadUrl(url: string, ttlSeconds: number): string | null {
+    const p = this.parseCloudinaryUrl(url);
+    if (!p || p.type !== 'authenticated') return url; // public / not ours: unchanged
+    const key = this.logicalKey(url);
+    if (!key || !PRIVATE_KEY_PATTERN.test(key)) return url;
+    try {
+      return cloudinary.utils.private_download_url(p.publicId, p.format, {
+        resource_type: p.resourceType,
+        type: 'authenticated',
+        expires_at: Math.floor(Date.now() / 1000) + ttlSeconds,
+      });
+    } catch (error) {
+      this.logger.error(`Failed to sign ${p.publicId}: ${(error as Error)?.message}`);
+      return null;
+    }
+  }
+
+  private async cloudinaryDelete(url: string): Promise<void> {
+    const p = this.parseCloudinaryUrl(url);
+    if (!p) return; // not one of ours (e.g. demo/placeholder URL)
+    if (p.publicId.startsWith(`${this.rootFolder}/demo/`)) return; // shared seeded demo media is never deleted by users
+    try {
+      await cloudinary.uploader.destroy(p.publicId, { resource_type: p.resourceType, type: p.type, invalidate: true });
+      this.logger.log(`File deleted from Cloudinary: ${p.publicId}`);
+    } catch (error) {
+      this.logger.error(`Cloudinary delete failed: ${(error as Error)?.message}`);
     }
   }
 

@@ -1,3 +1,4 @@
+import { activeKitchenWhere } from '../../../common/utils/demo';
 import { Injectable } from '@nestjs/common';
 import { GoalTag, HomeBannerPlacement, MealSlot } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -71,13 +72,13 @@ export class HomeService {
   async getSearchSuggestions() {
     const [popularMeals, popularKitchens] = await Promise.all([
       this.prisma.meal.findMany({
-        where: { isAvailable: true, kitchen: { status: 'ACTIVE' } },
+        where: { isAvailable: true, kitchen: activeKitchenWhere() },
         orderBy: { orderCount: 'desc' },
         take: 8,
         select: { id: true, name: true },
       }),
       this.prisma.kitchen.findMany({
-        where: { status: 'ACTIVE' },
+        where: activeKitchenWhere(),
         orderBy: { followerCount: 'desc' },
         take: 6,
         select: { id: true, name: true, slug: true, logoUrl: true, isVerified: true },

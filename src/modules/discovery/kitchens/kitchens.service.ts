@@ -1,3 +1,4 @@
+import { activeKitchenWhere } from '../../../common/utils/demo';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ratingOrNull } from '../../../common/utils/rating';
 import { Prisma } from '@prisma/client';
@@ -67,7 +68,7 @@ export class KitchensService {
     const limit = query.limit ?? 20;
 
     const where: Prisma.KitchenWhereInput = {
-      status: 'ACTIVE',
+      ...activeKitchenWhere(),
       ...(query.city && { city: { equals: query.city, mode: 'insensitive' } }),
       ...(query.locality && { locality: { equals: query.locality, mode: 'insensitive' } }),
       ...(query.verifiedOnly && { isVerified: true }),
@@ -132,7 +133,7 @@ export class KitchensService {
       // A kitchen mid-onboarding (PENDING, unverified) must stay invisible to
       // customers even if someone guesses its id or slug — only ACTIVE
       // kitchens (approved by the team) are ever shown here.
-      where: { status: 'ACTIVE', OR: [{ id: idOrSlug }, { slug: idOrSlug }] },
+      where: { AND: [activeKitchenWhere()], OR: [{ id: idOrSlug }, { slug: idOrSlug }] },
       select: {
         ...KITCHEN_CARD_SELECT,
         holidayOverrides: todayHolidayOverrideSelect(),
@@ -291,7 +292,7 @@ export class KitchensService {
   }
 
   async listFollowed(userId: string, page = 1, limit = 20): Promise<Paginated<any>> {
-    const where: Prisma.KitchenFollowWhereInput = { userId, kitchen: { status: 'ACTIVE' } };
+    const where: Prisma.KitchenFollowWhereInput = { userId, kitchen: activeKitchenWhere() };
 
     const [follows, total] = await Promise.all([
       this.prisma.kitchenFollow.findMany({
@@ -382,7 +383,7 @@ export class KitchensService {
    */
   private async assertExists(kitchenId: string) {
     const exists = await this.prisma.kitchen.findFirst({
-      where: { id: kitchenId, status: 'ACTIVE' },
+      where: { id: kitchenId, ...activeKitchenWhere() },
       select: { id: true },
     });
     if (!exists) throw new NotFoundException('Kitchen not found');

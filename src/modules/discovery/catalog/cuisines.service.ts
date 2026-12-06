@@ -1,3 +1,4 @@
+import { activeKitchenWhere, DEMO_ONLY_CUISINE_SLUGS, isDemoVisible } from '../../../common/utils/demo';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 
@@ -13,7 +14,7 @@ export class CuisinesService {
 
   async findAll() {
     const cuisines = await this.prisma.cuisine.findMany({
-      where: { isActive: true },
+      where: { isActive: true, ...(isDemoVisible() ? {} : { slug: { notIn: DEMO_ONLY_CUISINE_SLUGS } }) },
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
       select: {
         id: true,
@@ -21,7 +22,7 @@ export class CuisinesService {
         name: true,
         iconUrl: true,
         imageUrl: true,
-        _count: { select: { meals: { where: { isAvailable: true } } } },
+        _count: { select: { meals: { where: { isAvailable: true, kitchen: activeKitchenWhere() } } } },
       },
     });
 

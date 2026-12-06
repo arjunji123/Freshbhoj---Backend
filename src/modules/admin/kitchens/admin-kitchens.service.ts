@@ -15,7 +15,7 @@ import {
 const LIST_SELECT = {
   id: true, name: true, slug: true, username: true, logoUrl: true, city: true, locality: true,
   status: true, isVerified: true, isAcceptingOrders: true, rating: true, ratingCount: true,
-  followerCount: true, kitchenType: true, createdAt: true,
+  followerCount: true, kitchenType: true, isDemo: true, createdAt: true,
   account: {
     select: { id: true, ownerName: true, phone: true, status: true, onboardingStep: true, rejectionReason: true, submittedAt: true, lastLoginAt: true },
   },
@@ -55,6 +55,7 @@ export class AdminKitchensService {
     if (q.accepting !== undefined) and.push({ isAcceptingOrders: q.accepting });
     if (q.city) and.push({ city: insensitive(q.city) });
     if (q.type) and.push({ kitchenType: q.type });
+    if (q.isDemo !== undefined) and.push({ isDemo: q.isDemo });
     if (q.hasMenu !== undefined) and.push({ meals: q.hasMenu ? { some: {} } : { none: {} } });
     if (q.q?.trim()) {
       const t = q.q.trim();
@@ -88,7 +89,7 @@ export class AdminKitchensService {
       city: k.city, locality: k.locality, kitchenType: k.kitchenType,
       status: k.status, accountStatus: k.account?.status ?? null, onboardingStep: k.account?.onboardingStep ?? null,
       rejectionReason: k.account?.rejectionReason ?? null, submittedAt: k.account?.submittedAt ?? null,
-      isVerified: k.isVerified, isAcceptingOrders: k.isAcceptingOrders,
+      isVerified: k.isVerified, isAcceptingOrders: k.isAcceptingOrders, isDemo: k.isDemo,
       rating: k.rating, ratingCount: k.ratingCount, followerCount: k.followerCount,
       mealsCount: k._count.meals, ordersCount: k._count.orders, revenue: revenue.get(k.id) ?? 0,
       createdAt: k.createdAt, lastLoginAt: k.account?.lastLoginAt ?? null,

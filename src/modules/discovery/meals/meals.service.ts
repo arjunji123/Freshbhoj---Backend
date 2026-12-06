@@ -1,3 +1,4 @@
+import { activeKitchenWhere } from '../../../common/utils/demo';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ratingOrNull } from '../../../common/utils/rating';
 import { Prisma } from '@prisma/client';
@@ -101,7 +102,7 @@ export class MealsService {
     if (!entry || Date.now() - entry.at > FIT_CACHE_TTL_MS) {
       const base: Prisma.MealWhereInput = {
         isAvailable: true,
-        kitchen: { status: 'ACTIVE' },
+        kitchen: activeKitchenWhere(),
         goalTags: { hasSome: tags },
         proteinG: { not: null },
       };
@@ -177,7 +178,7 @@ export class MealsService {
     const where: Prisma.MealWhereInput = {
       isAvailable: true,
       kitchen: {
-        status: 'ACTIVE',
+        ...activeKitchenWhere(),
         latitude: { gte: box.minLat, lte: box.maxLat },
         longitude: { gte: box.minLng, lte: box.maxLng },
       },
@@ -238,7 +239,7 @@ export class MealsService {
       // A dish from a kitchen that isn't ACTIVE yet (mid-onboarding, paused,
       // suspended) must not be reachable by id even though it has one — the
       // same visibility rule `findAll` already applies to the listing.
-      where: { id: mealId, kitchen: { status: 'ACTIVE' } },
+      where: { id: mealId, kitchen: activeKitchenWhere() },
       select: MEAL_DETAIL_SELECT,
     });
 
@@ -251,7 +252,7 @@ export class MealsService {
   /** "You may also like" — same kitchen first, then same category elsewhere. */
   async findSimilar(mealId: string, limit = 6, userId?: string) {
     const meal = await this.prisma.meal.findFirst({
-      where: { id: mealId, kitchen: { status: 'ACTIVE' } },
+      where: { id: mealId, kitchen: activeKitchenWhere() },
       select: { id: true, kitchenId: true, categoryId: true, goalTags: true },
     });
     if (!meal) throw new NotFoundException('Meal not found');
@@ -261,7 +262,7 @@ export class MealsService {
         where: {
           id: { not: meal.id },
           isAvailable: true,
-          kitchen: { status: 'ACTIVE' },
+          kitchen: activeKitchenWhere(),
           OR: [
             { kitchenId: meal.kitchenId },
             ...(meal.categoryId ? [{ categoryId: meal.categoryId }] : []),
@@ -284,7 +285,7 @@ export class MealsService {
 
   async toggleFavorite(userId: string, mealId: string) {
     const meal = await this.prisma.meal.findFirst({
-      where: { id: mealId, kitchen: { status: 'ACTIVE' } },
+      where: { id: mealId, kitchen: activeKitchenWhere() },
       select: { id: true },
     });
     if (!meal) throw new NotFoundException('Meal not found');
@@ -302,7 +303,7 @@ export class MealsService {
   }
 
   async listFavorites(userId: string, page = 1, limit = 20): Promise<Paginated<any>> {
-    const where: Prisma.FavoriteWhereInput = { userId, meal: { kitchen: { status: 'ACTIVE' } } };
+    const where: Prisma.FavoriteWhereInput = { userId, meal: { kitchen: activeKitchenWhere() } };
 
     const [favorites, total] = await Promise.all([
       this.prisma.favorite.findMany({
@@ -326,7 +327,7 @@ export class MealsService {
   private buildWhere(query: MealQueryDto): Prisma.MealWhereInput {
     const where: Prisma.MealWhereInput = {
       isAvailable: true,
-      kitchen: { status: 'ACTIVE' },
+      kitchen: activeKitchenWhere(),
     };
     const and: Prisma.MealWhereInput[] = [];
 

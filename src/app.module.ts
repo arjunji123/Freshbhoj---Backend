@@ -74,6 +74,7 @@ import jwtConfig from './config/jwt.config';
 import redisConfig from './config/redis.config';
 import awsConfig from './config/aws.config';
 import firebaseConfig from './config/firebase.config';
+import cloudinaryConfig from './config/cloudinary.config';
 import twilioConfig from './config/twilio.config';
 import geminiConfig from './config/gemini.config';
 
@@ -83,7 +84,7 @@ import geminiConfig from './config/gemini.config';
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: '.env',
-      load: [appConfig, jwtConfig, redisConfig, awsConfig, firebaseConfig, twilioConfig, geminiConfig],
+      load: [appConfig, jwtConfig, redisConfig, awsConfig, firebaseConfig, cloudinaryConfig, twilioConfig, geminiConfig],
     }),
 
     // ── Infrastructure ───────────────────────────────────────────────────────

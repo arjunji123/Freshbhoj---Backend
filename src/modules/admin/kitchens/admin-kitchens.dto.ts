@@ -31,6 +31,8 @@ export class ListKitchensQuery extends AdminListQueryDto {
   @IsOptional() @TrimString() @IsString() @MaxLength(80) city?: string;
   @IsOptional() @IsEnum(KitchenType) type?: KitchenType;
   @IsOptional() @QueryBool() @IsBoolean() hasMenu?: boolean;
+  /** true = demo kitchens only, false = real kitchens only. */
+  @IsOptional() @QueryBool() @IsBoolean() isDemo?: boolean;
 }
 
 export class RejectKitchenDto {

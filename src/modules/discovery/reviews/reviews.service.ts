@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { activeKitchenWhere, demoKitchenWhere } from '../../../common/utils/demo';
 import { ratingOrNull } from '../../../common/utils/rating';
 import { OrderStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -19,8 +20,8 @@ export class ReviewsService {
   // ──────────────────────────────────────────────────────────────────────────
 
   async create(userId: string, kitchenId: string, dto: CreateReviewDto) {
-    const kitchen = await this.prisma.kitchen.findUnique({
-      where: { id: kitchenId },
+    const kitchen = await this.prisma.kitchen.findFirst({
+      where: { id: kitchenId, ...demoKitchenWhere() },
       select: { id: true },
     });
     if (!kitchen) throw new NotFoundException('Kitchen not found');
@@ -109,6 +110,7 @@ export class ReviewsService {
 
     const where: Prisma.ReviewWhereInput = {
       kitchenId,
+      kitchen: activeKitchenWhere(),
       isHidden: false,
       ...(query.rating && { rating: query.rating }),
       ...(query.mealId && { mealId: query.mealId }),
@@ -136,7 +138,7 @@ export class ReviewsService {
   ): Promise<Paginated<any>> {
     const page = query.page ?? 1;
     const limit = query.limit ?? 10;
-    const where: Prisma.ReviewWhereInput = { mealId, isHidden: false, ...(query.rating && { rating: query.rating }) };
+    const where: Prisma.ReviewWhereInput = { mealId, meal: { kitchen: activeKitchenWhere() }, isHidden: false, ...(query.rating && { rating: query.rating }) };
 
     const [rows, total] = await Promise.all([
       this.prisma.review.findMany({
@@ -171,11 +173,11 @@ export class ReviewsService {
     const [grouped, aggregate] = await Promise.all([
       this.prisma.review.groupBy({
         by: ['rating'],
-        where: { kitchenId, isHidden: false },
+        where: { kitchenId, kitchen: activeKitchenWhere(), isHidden: false },
         _count: { rating: true },
       }),
       this.prisma.review.aggregate({
-        where: { kitchenId, isHidden: false },
+        where: { kitchenId, kitchen: activeKitchenWhere(), isHidden: false },
         _avg: { rating: true },
         _count: { _all: true },
       }),
@@ -205,6 +207,7 @@ export class ReviewsService {
         userId,
         status: OrderStatus.DELIVERED,
         reviews: { none: { userId } },
+        kitchen: demoKitchenWhere(),
       },
       orderBy: { deliveredAt: 'desc' },
       take: 5,
@@ -228,8 +231,8 @@ export class ReviewsService {
 
   /** A real per-user toggle — one vote per (review, user), not an open counter. */
   async toggleHelpful(userId: string, reviewId: string) {
-    const review = await this.prisma.review.findUnique({
-      where: { id: reviewId },
+    const review = await this.prisma.review.findFirst({
+      where: { id: reviewId, kitchen: activeKitchenWhere() },
       select: { id: true },
     });
     if (!review) throw new NotFoundException('Review not found');

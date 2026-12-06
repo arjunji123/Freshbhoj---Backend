@@ -1,3 +1,4 @@
+import { activeKitchenWhere, isKitchenCustomerVisible } from '../../../../common/utils/demo';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { assertPaymentMethodAllowed, defaultPaymentMethod } from '../../../../common/utils/payments';
 import {
@@ -210,9 +211,9 @@ export class KitchenSubscriptionsService {
   async createForCustomer(userId: string, dto: CreateSubscriptionDto) {
     const kitchen = await this.prisma.kitchen.findUnique({
       where: { id: dto.kitchenId },
-      select: { id: true, status: true, accountId: true },
+      select: { id: true, status: true, accountId: true, isDemo: true },
     });
-    if (!kitchen || kitchen.status !== KitchenStatus.ACTIVE) {
+    if (!kitchen || kitchen.status !== KitchenStatus.ACTIVE || !isKitchenCustomerVisible(kitchen)) {
       throw new BadRequestException('This kitchen is not accepting subscriptions right now');
     }
 
@@ -416,6 +417,8 @@ export class KitchenSubscriptionsService {
   /** Read-only server-computed price preview for the setup wizard — never trust a client-computed total. */
   async quoteForCustomer(userId: string, dto: { kitchenId: string; planId?: string; mealsPerDay?: number; deliveryDays?: DayOfWeek[]; billingCycle?: SubscriptionBillingCycle; requestedCoins?: number; paymentMethod?: PaymentMethod }) {
     let pricePerCycle: number;
+    const quoteKitchen = await this.prisma.kitchen.findFirst({ where: { id: dto.kitchenId, ...activeKitchenWhere() }, select: { id: true } });
+    if (!quoteKitchen) throw new NotFoundException('Kitchen not found');
     if (dto.planId) {
       const plan = await this.prisma.subscriptionPlan.findUnique({ where: { id: dto.planId } });
       if (!plan || plan.kitchenId !== dto.kitchenId || !plan.isActive) {
