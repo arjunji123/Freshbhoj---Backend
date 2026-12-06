@@ -18,6 +18,7 @@ import { KitchenMenuService } from './kitchen-menu.service';
 import { NutritionAiService } from './nutrition-ai.service';
 import {
   AnalyzeMealDto,
+  BulkMenuActionDto,
   MenuQueryDto,
   SetMealAvailabilityDto,
   UpdateMealDto,
@@ -76,6 +77,18 @@ export class KitchenMenuController {
       message: 'Menu fetched',
       data: await this.kitchenMenuService.list(account.id, query.includeUnavailable),
     };
+  }
+
+  @Post('bulk')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Bulk edit up to 100 dishes: availability on/off, price change by % or ₹, or delete (atomic; preview supported)',
+    description: 'Every id must belong to your kitchen or the whole request fails. `preview: true` returns before/after without saving.',
+  })
+  @ApiEnvelopeError(403, 'A dish belongs to another kitchen')
+  async bulk(@CurrentKitchenAccount() account: KitchenAccount, @Body() dto: BulkMenuActionDto) {
+    const data = await this.kitchenMenuService.bulk(account.id, dto);
+    return { message: data.preview ? 'Preview' : 'Menu updated', data };
   }
 
   @Get(':id')

@@ -3,6 +3,10 @@ import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
 import { configureApp } from './bootstrap';
+import { initSentry } from './telemetry/sentry';
+
+// No-op unless SENTRY_DSN is set.
+initSentry();
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {

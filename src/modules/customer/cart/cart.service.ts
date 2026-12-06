@@ -200,12 +200,17 @@ export class CartService {
     // Most-recent-story-wins: a customer who bounces between a couple of
     // shoppable stories before checking out gets attributed to whichever one
     // they actually acted on last. Same rule for reels, independently.
-    if (dto.sourceStoryId || dto.sourceReelId) {
+    // A reel only counts when it exists and belongs to the same kitchen as the dish: a forged or stale id must not
+    // attribute orders to someone else's reel (it is silently ignored, the add-to-cart itself still succeeds).
+    const sourceReelId = dto.sourceReelId
+      ? ((await this.prisma.reel.findFirst({ where: { id: dto.sourceReelId, kitchenId: meal.kitchenId }, select: { id: true } }))?.id ?? null)
+      : null;
+    if (dto.sourceStoryId || sourceReelId) {
       await this.prisma.cart.update({
         where: { id: cart.id },
         data: {
           ...(dto.sourceStoryId && { sourceStoryId: dto.sourceStoryId }),
-          ...(dto.sourceReelId && { sourceReelId: dto.sourceReelId }),
+          ...(sourceReelId && { sourceReelId }),
         },
       });
     }
@@ -257,9 +262,9 @@ export class CartService {
   // ──────────────────────────────────────────────────────────────────────────
 
   async applyCoupon(userId: string, code: string) {
-    const { itemsTotal } = await this.computeItemsTotal(userId);
+    const { items, itemsTotal } = await this.computeItemsTotal(userId);
     // Throws with a human reason the app shows inline under the coupon field.
-    await this.couponsService.apply(code.toUpperCase(), itemsTotal, userId);
+    await this.couponsService.apply(code.toUpperCase(), itemsTotal, userId, items[0]?.meal.kitchen.id ?? null);
 
     const cart = await this.ensureCart(userId);
     await this.prisma.cart.update({
@@ -387,7 +392,7 @@ export class CartService {
     });
 
     const itemsTotal = lines.reduce((sum, l) => sum + l.lineTotal, 0);
-    const coupon = await this.couponsService.evaluate(cart.couponCode, itemsTotal, userId);
+    const coupon = await this.couponsService.evaluate(cart.couponCode, itemsTotal, userId, items[0]?.meal.kitchen.id ?? null);
     const coins = await this.referralService.evaluateRedemption(userId, itemsTotal, cart.coinsToRedeem);
     const pricing = buildPriceBreakdown(itemsTotal, coupon.discount, coins.discount);
 

@@ -15,10 +15,14 @@ export class CouponsService {
   constructor(private readonly prisma: PrismaService) {}
 
   /** Offers worth surfacing in the cart's collapsed coupon panel. */
-  async listAvailable(itemsTotal = 0) {
+  async listAvailable(itemsTotal = 0, kitchenId?: string) {
     const now = new Date();
     const coupons = await this.prisma.coupon.findMany({
-      where: { isActive: true, validFrom: { lte: now }, validTill: { gt: now } },
+      where: {
+        isActive: true, validFrom: { lte: now }, validTill: { gt: now },
+        // Kitchen-created coupons are only ever offered for that kitchen's own cart.
+        OR: [{ kitchenId: null }, ...(kitchenId ? [{ kitchenId }] : [])],
+      },
       orderBy: { minOrderValue: 'asc' },
     });
 
@@ -31,6 +35,7 @@ export class CouponsService {
       minOrderValue: c.minOrderValue,
       maxDiscount: c.maxDiscount,
       validTill: c.validTill,
+      kitchenId: c.kitchenId,
       /** Lets the UI grey out coupons the current cart can't use yet. */
       isApplicable: itemsTotal >= c.minOrderValue,
       amountNeeded: Math.max(c.minOrderValue - itemsTotal, 0),
@@ -41,7 +46,7 @@ export class CouponsService {
    * Non-throwing evaluation — the cart preview re-runs this on every change and
    * must be able to say "this coupon no longer applies" without erroring out.
    */
-  async evaluate(code: string | null | undefined, itemsTotal: number, userId?: string): Promise<CouponEvaluation> {
+  async evaluate(code: string | null | undefined, itemsTotal: number, userId?: string, kitchenId?: string | null): Promise<CouponEvaluation> {
     if (!code) return { valid: false, code: null, discount: 0 };
 
     const coupon = await this.prisma.coupon.findUnique({
@@ -50,6 +55,11 @@ export class CouponsService {
 
     if (!coupon || !coupon.isActive) {
       return { valid: false, code, discount: 0, reason: 'This coupon code is not valid' };
+    }
+
+    // Kitchen-created coupons only apply to that kitchen's carts (and say nothing about which kitchen otherwise).
+    if (coupon.kitchenId && coupon.kitchenId !== kitchenId) {
+      return { valid: false, code, discount: 0, reason: 'This coupon is only valid for one kitchen' };
     }
 
     const now = new Date();
@@ -93,8 +103,8 @@ export class CouponsService {
   }
 
   /** Throwing variant for the explicit "Apply" tap, so the app gets the reason. */
-  async apply(code: string, itemsTotal: number, userId: string): Promise<CouponEvaluation> {
-    const result = await this.evaluate(code, itemsTotal, userId);
+  async apply(code: string, itemsTotal: number, userId: string, kitchenId?: string | null): Promise<CouponEvaluation> {
+    const result = await this.evaluate(code, itemsTotal, userId, kitchenId);
     if (!result.valid) {
       throw new BadRequestException(result.reason ?? 'This coupon code is not valid');
     }

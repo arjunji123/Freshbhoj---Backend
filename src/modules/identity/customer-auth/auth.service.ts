@@ -94,6 +94,7 @@ export class AuthService {
         purpose: OtpPurpose.LOGIN,
         expiresAt: new Date(Date.now() + ttlSeconds * 1000),
         userId: existingUser?.id ?? null,
+        ipAddress: ip === 'unknown' ? null : ip.slice(0, 64),
       },
     });
 
@@ -194,6 +195,7 @@ export class AuthService {
         purpose: OtpPurpose.ACCOUNT_DELETION,
         expiresAt: new Date(Date.now() + ttlSeconds * 1000),
         userId: user?.id ?? null,
+        ipAddress: ip === 'unknown' ? null : ip.slice(0, 64),
       },
     });
 
@@ -255,6 +257,8 @@ export class AuthService {
         this.prisma.kitchenStoryView.deleteMany({ where: { userId: user.id } }),
         this.prisma.notificationPreference.deleteMany({ where: { userId: user.id } }),
         this.prisma.refreshToken.deleteMany({ where: { userId: user.id } }),
+        this.prisma.deviceToken.deleteMany({ where: { userId: user.id } }),
+        this.prisma.customerNotification.deleteMany({ where: { userId: user.id } }),
         this.prisma.cart.deleteMany({ where: { userId: user.id } }),
         this.prisma.otpLog.deleteMany({ where: { phone } }),
         this.prisma.user.update({

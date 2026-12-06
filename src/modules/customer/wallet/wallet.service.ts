@@ -119,7 +119,8 @@ export class CustomerWalletService {
       }),
       this.prisma.customerWalletTransaction.count({ where }),
     ]);
-    return paginate(rows, page, limit, total);
+    // `note` is the admin's internal reason for an ADMIN_ADJUSTMENT: never sent to the customer.
+    return paginate(rows.map(({ note: _note, ...r }) => r), page, limit, total);
   }
 
   async topUp(userId: string, amountRs: number) {

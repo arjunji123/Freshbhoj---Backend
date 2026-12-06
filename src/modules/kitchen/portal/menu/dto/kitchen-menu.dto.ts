@@ -16,6 +16,7 @@ import {
 import { Transform, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { FoodType, GoalTag, MealSlot } from '@prisma/client';
+import { ArrayMinSize, ArrayUnique, IsIn, IsUUID, ValidateIf } from 'class-validator';
 
 export class CreateMealCustomizationOptionDto {
   @ApiProperty({ example: 'Extra Butter' })
@@ -293,4 +294,53 @@ export class AnalyzeMealDto {
   @ArrayMaxSize(30)
   @IsString({ each: true }) @MaxLength(300, { each: true })
   ingredients?: string[];
+}
+
+export const BULK_MENU_MAX = 100;
+export const BULK_PERCENT_MIN = -50;
+export const BULK_PERCENT_MAX = 100;
+export const BULK_AMOUNT_MAX = 1000;
+
+/**
+ * One bulk operation over many of the kitchen's own dishes. Atomic: if any id is not yours, or any new
+ * price is out of bounds, nothing changes. `preview: true` returns the before/after without writing.
+ */
+export class BulkMenuActionDto {
+  @ApiProperty({ type: [String], description: `1-${BULK_MENU_MAX} dish ids, all must belong to your kitchen` })
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Select at least one dish' })
+  @ArrayMaxSize(BULK_MENU_MAX, { message: `You can change at most ${BULK_MENU_MAX} dishes at once` })
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  ids: string[];
+
+  @ApiProperty({ enum: ['SET_AVAILABILITY', 'CHANGE_PRICE', 'DELETE'] })
+  @IsIn(['SET_AVAILABILITY', 'CHANGE_PRICE', 'DELETE'])
+  action: 'SET_AVAILABILITY' | 'CHANGE_PRICE' | 'DELETE';
+
+  @ApiPropertyOptional({ description: 'SET_AVAILABILITY: true = on, false = pause' })
+  @ValidateIf((o) => o.action === 'SET_AVAILABILITY')
+  @IsBoolean()
+  isAvailable?: boolean;
+
+  @ApiPropertyOptional({ enum: ['PERCENT', 'AMOUNT'], description: 'CHANGE_PRICE: relative % or a flat rupee amount (+/-)' })
+  @ValidateIf((o) => o.action === 'CHANGE_PRICE')
+  @IsIn(['PERCENT', 'AMOUNT'])
+  priceMode?: 'PERCENT' | 'AMOUNT';
+
+  @ApiPropertyOptional({ example: -10, description: `PERCENT: ${BULK_PERCENT_MIN}..${BULK_PERCENT_MAX}; AMOUNT: -${BULK_AMOUNT_MAX}..${BULK_AMOUNT_MAX}` })
+  @ValidateIf((o) => o.action === 'CHANGE_PRICE')
+  @Type(() => Number)
+  @IsNumber()
+  priceValue?: number;
+
+  @ApiPropertyOptional({ default: false, description: 'Compute and return the result without saving' })
+  @IsOptional()
+  @IsBoolean()
+  preview?: boolean;
+
+  @ApiPropertyOptional({ description: 'DELETE only: must be true (permanent)' })
+  @IsOptional()
+  @IsBoolean()
+  confirm?: boolean;
 }

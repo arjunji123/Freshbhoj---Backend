@@ -1,12 +1,12 @@
 import { Body, Controller, Get, Param, Post, Query, Res } from '@nestjs/common';
-import { AdminOnly, AuditAction } from '../core/admin.decorators';
+import { AdminOnly, AdminPerm, AuditAction } from '../core/admin.decorators';
 import { ApiAdminList, CSV_MAX_ROWS, csvResponse } from '../common';
 import { AdminOrdersService, ORDER_SORT } from './admin-orders.service';
 import {
   AdminCancelOrderDto, AdminOrderNoteDto, AdminOrderStatusDto, AdminRefundDto, ListAdminOrdersQuery,
 } from './admin-orders.dto';
 
-@AdminOnly('Orders')
+@AdminOnly('Orders', 'orders')
 @Controller('admin/orders')
 export class AdminOrdersController {
   constructor(private readonly service: AdminOrdersService) {}
@@ -40,6 +40,9 @@ export class AdminOrdersController {
   @Get('stats')
   stats() { return this.service.stats(); }
 
+  @Post('scheduled/promote') @AuditAction('order.scheduled.promote', 'Order')
+  promoteScheduled() { return this.service.promoteScheduled(); }
+
   @Get(':id')
   detail(@Param('id') id: string) { return this.service.detail(id); }
 
@@ -49,7 +52,7 @@ export class AdminOrdersController {
   @Post(':id/status') @AuditAction('order.status', 'Order')
   status(@Param('id') id: string, @Body() dto: AdminOrderStatusDto) { return this.service.setStatus(id, dto); }
 
-  @Post(':id/refund') @AuditAction('order.refund', 'Order')
+  @Post(':id/refund') @AdminPerm('orders:money') @AuditAction('order.refund', 'Order')
   refund(@Param('id') id: string, @Body() dto: AdminRefundDto) { return this.service.refund(id, dto); }
 
   @Post(':id/note') @AuditAction('order.note.request', 'Order')

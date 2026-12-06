@@ -5,6 +5,8 @@ import { normalizePhone } from '../../../common/utils/phone';
 import { AdminBadRequest, buildOrderBy, CSV_MAX_ROWS, dateRangeFilter } from '../common';
 import { insensitive, rethrowUnique } from '../common/query-helpers';
 import { BanUserDto, CoinsAdjustDto, ListUsersQuery, UpdateUserDto, USER_SORT, WalletAdjustDto } from './admin-users.dto';
+import { ListUserLedgerQuery } from '../ledger/admin-ledger.dto';
+import { buildPageMeta } from '../../../common/dto/pagination.dto';
 
 const LIST_SELECT = {
   id: true, fullName: true, phone: true, email: true, profileImage: true, role: true, status: true, city: true,
@@ -110,7 +112,7 @@ export class AdminUsersService {
         notificationPreference: true,
         referredBy: { select: { id: true, fullName: true, phone: true, referralCode: true } },
         ownedKitchens: { select: { id: true, name: true, slug: true, status: true } },
-        _count: { select: { reviews: true, referrals: true, favorites: true, kitchenFollows: true, reelLikes: true, reelSaves: true, orders: true, subscriptions: true, savedCards: true, upiIds: true } },
+        _count: { select: { reviews: true, referrals: true, favorites: true, kitchenFollows: true, reelLikes: true, reelSaves: true, orders: true, subscriptions: true, savedCards: true, upiIds: true, deviceTokens: true } },
       },
     });
     if (!u) throw new NotFoundException(`User ${id} not found`);
@@ -162,11 +164,48 @@ export class AdminUsersService {
       reviewsCount: u._count.reviews,
       referral: { code: u.referralCode, referredBy: u.referredBy, referredCount: u._count.referrals, recentReferred: referred },
       preferences: u.notificationPreference,
-      device: { hasPushToken: !!u.fcmToken, activeSessions: sessions },
+      device: { hasPushToken: !!u.fcmToken || u._count.deviceTokens > 0, devices: u._count.deviceTokens, activeSessions: sessions },
       favourites: { meals: u._count.favorites, kitchensFollowed: u._count.kitchenFollows, reelsLiked: u._count.reelLikes, reelsSaved: u._count.reelSaves },
       savedPaymentMethods: { cards: u._count.savedCards, upiIds: u._count.upiIds },
       ownedKitchens: u.ownedKitchens,
     };
+  }
+
+  /** Paged wallet ledger for the user drawer (replaces the "latest 10" in `detail`). */
+  async walletTransactions(id: string, q: ListUserLedgerQuery) {
+    await this.load(id);
+    const range = dateRangeFilter(q.from, q.to);
+    const where: Prisma.CustomerWalletTransactionWhereInput = {
+      wallet: { userId: id },
+      ...(q.type && { type: q.type }),
+      ...(q.reason && { reason: q.reason as any }),
+      ...(range && { createdAt: range }),
+      ...(q.q?.trim() && { OR: [{ description: insensitive(q.q.trim()) }, { note: insensitive(q.q.trim()) }] }),
+    };
+    return this.pageLedger(this.prisma.customerWalletTransaction, where, q);
+  }
+
+  async coinTransactions(id: string, q: ListUserLedgerQuery) {
+    await this.load(id);
+    const range = dateRangeFilter(q.from, q.to);
+    const where: Prisma.CoinTransactionWhereInput = {
+      userId: id,
+      ...(q.type && { amount: q.type === 'CREDIT' ? { gte: 0 } : { lt: 0 } }),
+      ...(q.reason && { reason: q.reason as any }),
+      ...(range && { createdAt: range }),
+      ...(q.q?.trim() && { note: insensitive(q.q.trim()) }),
+    };
+    return this.pageLedger(this.prisma.coinTransaction, where, q);
+  }
+
+  private async pageLedger(delegate: any, where: any, q: ListUserLedgerQuery) {
+    const page = q.page ?? 1;
+    const limit = q.limit ?? 20;
+    const [items, total] = await Promise.all([
+      delegate.findMany({ where, orderBy: [{ createdAt: q.order ?? 'desc' }, { id: 'asc' }], skip: (page - 1) * limit, take: limit }),
+      delegate.count({ where }),
+    ]);
+    return { items, meta: buildPageMeta(page, limit, total) };
   }
 
   private async load(id: string) {
@@ -216,15 +255,11 @@ export class AdminUsersService {
     return { ok: true, revokedSessions: r.count };
   }
 
-  /**
-   * The enums have no admin-specific reason, so the closest existing ones are used (CREDIT->REFUND,
-   * DEBIT->WITHDRAWAL) and the real reason is in `description`, prefixed "Admin adjustment:".
-   */
+  /** Stored under reason ADMIN_ADJUSTMENT; the admin's reason text goes in the internal `note` (never shown to the customer). */
   async walletAdjust(id: string, dto: WalletAdjustDto) {
     const u = await this.load(id);
     if (u.status === 'DELETED') throw new ConflictException('User account is deleted.');
-    const reason = dto.type === 'CREDIT' ? 'REFUND' : 'WITHDRAWAL';
-    const description = `Admin adjustment: ${dto.reason.trim()}`;
+    const note = dto.reason.trim();
     const result = await this.prisma.$transaction(async (tx) => {
       await tx.customerWallet.upsert({ where: { userId: id }, create: { userId: id }, update: {} });
       if (dto.type === 'DEBIT') {
@@ -235,14 +270,14 @@ export class AdminUsersService {
       }
       const wallet = await tx.customerWallet.findUniqueOrThrow({ where: { userId: id } });
       const transaction = await tx.customerWalletTransaction.create({
-        data: { walletId: wallet.id, type: dto.type, reason, amountRs: dto.amount, description, referenceId: 'admin-adjustment' },
+        data: { walletId: wallet.id, type: dto.type, reason: 'ADMIN_ADJUSTMENT', amountRs: dto.amount, description: 'Admin adjustment', note, referenceId: 'admin-adjustment' },
       });
       return { wallet, transaction };
     });
     return { balanceRs: result.wallet.balanceRs, transaction: result.transaction };
   }
 
-  /** CoinTransaction has no description column, so the reason is captured in the admin audit log. */
+  /** Stored under reason ADMIN_ADJUSTMENT with the admin's reason text in `note` (also in the audit log). */
   async coinsAdjust(id: string, dto: CoinsAdjustDto) {
     const u = await this.load(id);
     if (u.status === 'DELETED') throw new ConflictException('User account is deleted.');
@@ -255,7 +290,7 @@ export class AdminUsersService {
         await tx.user.update({ where: { id }, data: { coinsBalance: { increment: dto.coins } } });
       }
       const transaction = await tx.coinTransaction.create({
-        data: { userId: id, amount: dto.coins, reason: dto.coins > 0 ? 'ORDER_REFUND' : 'ORDER_REDEMPTION' },
+        data: { userId: id, amount: dto.coins, reason: 'ADMIN_ADJUSTMENT', note: dto.reason.trim() },
       });
       const user = await tx.user.findUniqueOrThrow({ where: { id }, select: { coinsBalance: true } });
       return { coinsBalance: user.coinsBalance, transaction };
@@ -297,6 +332,8 @@ export class AdminUsersService {
       this.prisma.kitchenStoryView.deleteMany({ where: { userId: id } }),
       this.prisma.notificationPreference.deleteMany({ where: { userId: id } }),
       this.prisma.refreshToken.deleteMany({ where: { userId: id } }),
+      this.prisma.deviceToken.deleteMany({ where: { userId: id } }),
+      this.prisma.customerNotification.deleteMany({ where: { userId: id } }),
       this.prisma.cart.deleteMany({ where: { userId: id } }),
       this.prisma.otpLog.deleteMany({ where: { phone: u.phone } }),
       this.prisma.user.update({

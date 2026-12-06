@@ -5,7 +5,8 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { Paginated, paginate, toSkip } from '../../../common/dto/pagination.dto';
 import { getIstTodayDateOnly, isKitchenOpenNow } from '../../../common/utils/kitchen';
-import { MEAL_CARD_SELECT, toMealCard } from '../meals/meals.selectors';
+import { loadClosures } from '../../../common/utils/closures';
+import { MEAL_CARD_SELECT, toMealCard, applyMealClosures } from '../meals/meals.selectors';
 import { KitchenQueryDto, KitchenSortBy } from './dto/kitchens.dto';
 
 const KITCHEN_CARD_SELECT = Prisma.validator<Prisma.KitchenSelect>()({
@@ -116,12 +117,13 @@ export class KitchensService {
       this.prisma.kitchen.count({ where }),
     ]);
 
-    return paginate(
-      rows.map((row) => this.toKitchenCard(row)),
-      page,
-      limit,
-      total,
-    );
+    return paginate(await this.withClosures(rows.map((row) => this.toKitchenCard(row))), page, limit, total);
+  }
+
+  /** Adds `closure: { until, message } | null` ("Closed until <date>") to kitchens closed today by a scheduled closure. */
+  private async withClosures<T extends { id: string }>(cards: T[]): Promise<Array<T & { closure: { until: string; message: string | null } | null }>> {
+    const map = await loadClosures(this.prisma, cards.map((c) => c.id));
+    return cards.map((c) => ({ ...c, closure: map.get(c.id) ?? null }));
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -161,8 +163,9 @@ export class KitchensService {
         })) !== null
       : false;
 
+    const [card] = await this.withClosures([this.toKitchenCard(kitchen)]);
     return {
-      ...this.toKitchenCard(kitchen),
+      ...card,
       description: kitchen.description,
       address: {
         line: kitchen.addressLine,
@@ -231,7 +234,7 @@ export class KitchensService {
       : [];
 
     const favouriteIds = new Set(favorites.map((f) => f.mealId));
-    return paginate(rows.map((r) => toMealCard(r, favouriteIds)), page, limit, total);
+    return paginate(await applyMealClosures(this.prisma, rows.map((r) => toMealCard(r, favouriteIds))), page, limit, total);
   }
 
   async getSubscriptionPlans(kitchenId: string) {
@@ -309,12 +312,8 @@ export class KitchensService {
       this.prisma.kitchenFollow.count({ where }),
     ]);
 
-    return paginate(
-      follows.map((f) => ({ ...this.toKitchenCard(f.kitchen), isFollowing: true })),
-      page,
-      limit,
-      total,
-    );
+    const cards = await this.withClosures(follows.map((f) => ({ ...this.toKitchenCard(f.kitchen), isFollowing: true })));
+    return paginate(cards, page, limit, total);
   }
 
   // ──────────────────────────────────────────────────────────────────────────

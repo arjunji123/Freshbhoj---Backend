@@ -82,6 +82,9 @@ export class KitchenProfileDto {
   @ApiPropertyOptional({ nullable: true })
   fssaiLicense: string | null;
 
+  @ApiPropertyOptional({ nullable: true, description: 'Optional GSTIN printed on invoices' })
+  gstin: string | null;
+
   @ApiPropertyOptional({ nullable: true })
   hygieneScore: number | null;
 
@@ -93,6 +96,9 @@ export class KitchenProfileDto {
 
   @ApiPropertyOptional({ nullable: true, example: 40 })
   capacity: number | null;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Set while an admin has paused/suspended the kitchen: { status, reason, at, support }' })
+  moderation: Record<string, unknown> | null;
 
   @ApiProperty({ example: '2026-01-14T06:12:00.000Z' })
   createdAt: string;

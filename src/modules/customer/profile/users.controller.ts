@@ -14,6 +14,8 @@ import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes, ApiBody } from '@nes
 import { FileInterceptor } from '@nestjs/platform-express';
 import { UsersService } from './users.service';
 import { UploadService } from '../../../upload/upload.service';
+import { DirectUploadService } from '../../../upload/direct-upload.service';
+import { SaveProfileImageUrlDto } from './dto/user.dto';
 import { CompleteProfileDto, UpdateLocationDto, UpdateFcmTokenDto } from './dto/user.dto';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { User } from '@prisma/client';
@@ -34,6 +36,7 @@ export class UsersController {
   constructor(
     private readonly usersService: UsersService,
     private readonly uploadService: UploadService,
+    private readonly directUpload: DirectUploadService,
   ) {}
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -157,6 +160,22 @@ export class UsersController {
       message: 'Profile image updated successfully',
       data: { profileImage: updatedUser.profileImage },
     };
+  }
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // PATCH /customer/profile/image-url
+  // Save a profile image that was uploaded directly to Cloudinary (see POST /uploads/sign|confirm)
+  // ──────────────────────────────────────────────────────────────────────────
+  @Patch('image-url')
+  @ApiOperation({ summary: 'Set the profile image from a verified direct upload URL' })
+  @ApiEnvelopeError(400, 'The URL is not an upload confirmed for this account')
+  async updateProfileImageUrl(@CurrentUser() user: User, @Body() dto: SaveProfileImageUrlDto) {
+    const url = this.uploadService.normalizeStoredUrl(dto.url);
+    if (!(await this.directUpload.isClaimedBy(url, { type: 'USER', id: user.id }))) {
+      throw new BadRequestException('That image was not uploaded by your account');
+    }
+    const updated = await this.usersService.updateProfileImage(user.id, url);
+    return { message: 'Profile image updated successfully', data: { profileImage: updated.profileImage } };
   }
 
   // ──────────────────────────────────────────────────────────────────────────

@@ -17,6 +17,9 @@ export interface ConfigField {
   pricing?: { prop: keyof PricingConfig; toPricing: (v: number) => number; fromPricing: (v: number) => number };
 }
 
+import { CHECKOUT_LIMITS } from '../../../common/utils/checkout-config';
+import { COMMISSION_CONFIG_KEY, COMMISSION_MAX, COMMISSION_MIN, DEFAULT_COMMISSION_PERCENT } from '../../../common/utils/commission';
+
 const id = (v: number) => v;
 export const CONFIG_FIELDS: ConfigField[] = [
   { key: 'pricing.deliveryFeeRs', group: 'pricing', label: 'Delivery fee (Rs)', type: 'int', min: 0, max: 500, pricing: { prop: 'DELIVERY_FEE', toPricing: id, fromPricing: id } },
@@ -25,6 +28,8 @@ export const CONFIG_FIELDS: ConfigField[] = [
   { key: 'pricing.minOrderValueRs', group: 'pricing', label: 'Minimum order value (Rs)', type: 'int', min: 0, max: 5000, pricing: { prop: 'MIN_ORDER_VALUE', toPricing: id, fromPricing: id } },
   { key: 'pricing.coinsMinOrderValueRs', group: 'pricing', label: 'Min items subtotal to redeem coins (Rs)', type: 'int', min: 0, max: 20000, pricing: { prop: 'COINS_MIN_ORDER_VALUE', toPricing: id, fromPricing: id } },
   { key: 'pricing.maxRedeemableCoinsPerOrder', group: 'pricing', label: 'Max coins per order', type: 'int', min: 0, max: 5000, pricing: { prop: 'MAX_REDEEMABLE_COINS', toPricing: id, fromPricing: id } },
+  { key: COMMISSION_CONFIG_KEY, group: 'pricing', label: 'Platform commission (%)', type: 'number', min: COMMISSION_MIN, max: COMMISSION_MAX },
+  ...Object.values(CHECKOUT_LIMITS).map((d): ConfigField => ({ key: d.key, group: 'pricing', label: d.label, type: 'int', min: d.min, max: d.max })),
   { key: 'support.whatsapp', group: 'support', label: 'Support WhatsApp number', type: 'string', maxLength: 20, pattern: /^\+?\d{8,15}$/, patternHint: 'digits with optional leading +, 8-15 digits' },
   { key: 'support.phone', group: 'support', label: 'Support phone', type: 'string', maxLength: 20, pattern: /^\+?\d{8,15}$/, patternHint: 'digits with optional leading +, 8-15 digits' },
   { key: 'support.email', group: 'support', label: 'Support email', type: 'string', maxLength: 120, pattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/, patternHint: 'a valid email address' },
@@ -76,6 +81,9 @@ export class AppConfigService implements OnModuleInit, OnApplicationShutdown {
 
   defaultFor(f: ConfigField): unknown {
     if (f.pricing) return f.pricing.fromPricing(PRICING_DEFAULTS[f.pricing.prop]);
+    if (f.key === COMMISSION_CONFIG_KEY) return DEFAULT_COMMISSION_PERCENT;
+    const lim = Object.values(CHECKOUT_LIMITS).find((d) => d.key === f.key);
+    if (lim) return lim.def;
     return null; // support.*: default is env / built-in text, resolved by SupportService
   }
 }

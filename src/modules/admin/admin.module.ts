@@ -13,6 +13,12 @@ import { AdminCatalogModule } from './catalog/admin-catalog.module';
 import { AdminContentModule } from './content/admin-content.module';
 import { AdminSubscriptionsModule } from './subscriptions/admin-subscriptions.module';
 import { AdminDashboardModule } from './dashboard/admin-dashboard.module';
+import { AdminPlatformModule } from './platform/admin-platform.module';
+import { AdminBroadcastsModule } from './broadcasts/admin-broadcasts.module';
+import { AdminStaffModule } from './staff/admin-staff.module';
+import { AdminBhojAiModule } from './bhojai/admin-bhojai.module';
+import { AdminSecurityModule } from './security/admin-security.module';
+import { AdminLedgerModule } from './ledger/admin-ledger.module';
 
 /**
  * Swagger's `include` only walks controllers declared directly in a module, so the
@@ -29,6 +35,12 @@ export const ADMIN_SWAGGER_MODULES = [
   AdminCatalogModule,
   AdminContentModule,
   AdminSubscriptionsModule,
+  AdminPlatformModule,
+  AdminStaffModule,
+  AdminBhojAiModule,
+  AdminSecurityModule,
+  AdminLedgerModule,
+  AdminBroadcastsModule,
 ];
 
 /** Owner admin API root. Add new feature sub-modules to `imports`. */
@@ -46,6 +58,12 @@ export const ADMIN_SWAGGER_MODULES = [
     AdminCatalogModule,
     AdminContentModule,
     AdminSubscriptionsModule,
+    AdminPlatformModule,
+    AdminStaffModule,
+    AdminBhojAiModule,
+    AdminSecurityModule,
+    AdminLedgerModule,
+    AdminBroadcastsModule,
   ],
   providers: [AdminRouteCheckService],
 })

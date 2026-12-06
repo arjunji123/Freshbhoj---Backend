@@ -9,7 +9,8 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { paymentsEnabled } from '../../../common/utils/payments';
 import { PRICING } from '../../../common/utils/pricing';
-import { PLATFORM_COMMISSION_PERCENT } from '../../kitchen/portal/payouts/payouts.service';
+import { COMMISSION_CONFIG_KEY, getPlatformCommissionPercent } from '../../../common/utils/commission';
+import { CHECKOUT_LIMITS, CheckoutLimitName, getCheckoutLimit } from '../../../common/utils/checkout-config';
 import { AppConfigService, CONFIG_FIELDS, ConfigField } from '../../platform/app-config/app-config.service';
 import { SupportService } from '../../platform/support/support.service';
 import { AdminOnly, AuditAction } from '../core/admin.decorators';
@@ -40,7 +41,10 @@ export class AdminConfigService {
     };
     const fields = CONFIG_FIELDS.map((f) => {
       const row = stored.get(f.key);
-      const effective = f.pricing ? f.pricing.fromPricing(PRICING[f.pricing.prop]) : effectiveSupport[f.key];
+      const effective = f.pricing ? f.pricing.fromPricing(PRICING[f.pricing.prop])
+        : f.key === COMMISSION_CONFIG_KEY ? getPlatformCommissionPercent()
+        : Object.values(CHECKOUT_LIMITS).some((d) => d.key === f.key) ? getCheckoutLimit(Object.entries(CHECKOUT_LIMITS).find(([, d]) => d.key === f.key)![0] as CheckoutLimitName)
+        : effectiveSupport[f.key];
       return {
         key: f.key, group: f.group, label: f.label, type: f.type,
         ...(f.min !== undefined && { min: f.min }), ...(f.max !== undefined && { max: f.max }),
@@ -51,8 +55,8 @@ export class AdminConfigService {
     });
     return {
       fields,
-      readOnly: [{ key: 'pricing.partnerCommissionPercent', value: PLATFORM_COMMISSION_PERCENT, reason: 'Code constant used by payout settlement; not owner-editable' }],
-      notes: ['Support fields without a stored value fall back to environment variables / built-in text', 'Changes apply to the live server immediately; other instances pick them up within 60s'],
+      readOnly: [],
+      notes: ['Support fields without a stored value fall back to environment variables / built-in text', 'Commission changes apply to NEW orders only (each order keeps the % it was created with); a per-kitchen override beats this value','Changes apply to the live server immediately; other instances pick them up within 60s'],
     };
   }
 
@@ -91,7 +95,7 @@ export class AdminConfigService {
   }
 }
 
-@AdminOnly('Content · Config')
+@AdminOnly('Content · Config', 'config')
 @Controller('admin/content/config')
 export class AdminConfigController {
   constructor(private readonly svc: AdminConfigService) {}
@@ -197,7 +201,7 @@ export class AdminFaqsService {
   }
 }
 
-@AdminOnly('Content · FAQs')
+@AdminOnly('Content · FAQs', 'content')
 @Controller('admin/content/faqs')
 export class AdminFaqsController {
   constructor(private readonly svc: AdminFaqsService) {}
@@ -258,7 +262,7 @@ export class AdminSystemService {
   }
 }
 
-@AdminOnly('Content · System')
+@AdminOnly('Content · System', 'platform')
 @Controller('admin/content/system')
 export class AdminSystemController {
   constructor(private readonly svc: AdminSystemService) {}

@@ -10,3 +10,11 @@ export const ADMIN_TAG_PREFIX = 'Admin · ';
 export const ADMIN_PUBLIC_ROUTE_KEY = 'admin:publicRoute';
 export const AUDIT_ACTION_KEY = 'admin:auditAction';
 export const MIN_ACCESS_CODE_LENGTH = 24;
+/** Metadata: explicit permission for a route (`@AdminPerm('users:money')`). */
+export const ADMIN_PERM_KEY = 'admin:perm';
+/** Metadata: default resource for every route of a controller (`@AdminOnly('Users', 'users')`). */
+export const ADMIN_RESOURCE_KEY = 'admin:resource';
+/** AppConfig key: bumping it signs the owner out everywhere. */
+export const OWNER_TOKEN_VERSION_KEY = 'admin.owner.tokenVersion';
+/** Staff access codes look like `fba_<10 char lookup id>_<secret>`. */
+export const STAFF_CODE_PREFIX = 'fba_';

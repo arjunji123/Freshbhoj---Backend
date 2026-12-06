@@ -158,14 +158,68 @@ describe('cart -> coupon -> checkout -> order lifecycle', () => {
         expect((await api.post('/customer/cart/coupon', { token: c.token, body: { code } })).status).toBe(200);
       }
       const rs = await Promise.all(cs.map((c) => api.post('/customer/orders', { token: c.token, body: { addressId: c.addressId, paymentMethod: 'COD' } })));
-      // Losers either get a 409 or are placed WITHOUT the coupon (it is re-evaluated at checkout); the
-      // invariant is that the coupon is redeemed at most usageLimit times, and the counter matches reality.
-      expect(rs.every((r) => [201, 409, 400].includes(r.status))).toBe(true);
+      // Losers get a clear 409 COUPON_UNAVAILABLE (never a silent placement without the coupon) and no order.
+      expect(rs.every((r) => [201, 409].includes(r.status))).toBe(true);
+      expect(rs.filter((r) => r.status === 201)).toHaveLength(1);
+      for (const r of rs.filter((x) => x.status === 409)) {
+        expect(r.body).toMatchObject({ code: 'COUPON_UNAVAILABLE', message: 'This coupon is no longer available. Your cart has been updated.' });
+      }
       const withCoupon = rs.filter((r) => r.status === 201 && r.data.pricing.couponCode === code);
       expect(withCoupon).toHaveLength(1);
       const row = await t.prisma.coupon.findUnique({ where: { code } });
       expect(row!.usedCount).toBe(1);
       expect(await t.prisma.order.count({ where: { couponCode: code } })).toBe(1);
+      // Losers: no order, cart kept (items intact) with the coupon dropped.
+      for (let i = 0; i < cs.length; i++) {
+        if (rs[i].status !== 409) continue;
+        const cart = await api.get('/customer/cart', { token: cs[i].token });
+        expect(cart.data.items.length).toBe(1);
+        expect(cart.data.coupon.code).toBeNull();
+      }
+    });
+
+    it('an exhausted/expired coupon at placement is a 409 COUPON_UNAVAILABLE: no order, coupon dropped, then re-placing works', async () => {
+      const code = `EXH${uniq('c')}`.toUpperCase().slice(0, 20);
+      const mk = await api.post('/admin/content/coupons', { token: admin, body: { code, title: 'exhaust test', type: 'FLAT', value: 20, minOrderValue: 100, usageLimit: 5, perUserLimit: 1, validTill: new Date(Date.now() + 86400_000 * 30).toISOString() } });
+      expect(mk.status).toBeLessThan(300);
+      const c = await customerWithAddress(api);
+      await addToCart(api, c, k.mealId, 1);
+      expect((await api.post('/customer/cart/coupon', { token: c.token, body: { code } })).status).toBe(200);
+      await t.prisma.coupon.update({ where: { code }, data: { usedCount: 5 } }); // someone else took the last use
+      const r = await api.post('/customer/orders', { token: c.token, body: { addressId: c.addressId, paymentMethod: 'COD' } });
+      expect(r.status).toBe(409);
+      expect(r.body).toMatchObject({ code: 'COUPON_UNAVAILABLE', message: 'This coupon is no longer available. Your cart has been updated.' });
+      const cart = await api.get('/customer/cart', { token: c.token });
+      expect(cart.data.items).toHaveLength(1);
+      expect(cart.data.coupon.code).toBeNull();
+      expect(await t.prisma.coupon.findUnique({ where: { code } }).then((x) => x!.usedCount)).toBe(5);
+      const ok = await api.post('/customer/orders', { token: c.token, body: { addressId: c.addressId, paymentMethod: 'COD' } });
+      expect(ok.status).toBe(201);
+      expect(ok.data.pricing.couponCode ?? null).toBeNull();
+    });
+  });
+
+  describe('reel attribution', () => {
+    it('sourceReelId from the reel\'s own kitchen is kept to the order and counted; a foreign/unknown reel is ignored', async () => {
+      const reel = await t.prisma.reel.create({ data: { kitchenId: k.kitchenId, mealId: k.mealId, videoUrl: 'https://cdn.example.test/r.mp4', durationSec: 10 } });
+      const foreign = await t.prisma.reel.create({ data: { kitchenId: k2.kitchenId, videoUrl: 'https://cdn.example.test/f.mp4', durationSec: 10 } });
+      const c = await customerWithAddress(api);
+      await addToCart(api, c, k.mealId, 1, { sourceReelId: foreign.id });
+      const o0 = await api.post('/customer/orders', { token: c.token, body: { addressId: c.addressId, paymentMethod: 'COD' } });
+      expect(o0.status).toBe(201);
+      expect((await t.prisma.order.findUnique({ where: { id: o0.data.id } }))!.sourceReelId).toBeNull();
+      await addToCart(api, c, k.mealId, 1, { sourceReelId: reel.id });
+      const o1 = await api.post('/customer/orders', { token: c.token, body: { addressId: c.addressId, paymentMethod: 'COD' } });
+      expect(o1.status).toBe(201);
+      expect((await t.prisma.order.findUnique({ where: { id: o1.data.id } }))!.sourceReelId).toBe(reel.id);
+      // the cart attribution is cleared once the order is placed
+      await addToCart(api, c, k.mealId, 1);
+      const o2 = await api.post('/customer/orders', { token: c.token, body: { addressId: c.addressId, paymentMethod: 'COD' } });
+      expect((await t.prisma.order.findUnique({ where: { id: o2.data.id } }))!.sourceReelId).toBeNull();
+      const list = await api.get('/partner/reels', { token: k.token });
+      expect(list.status).toBe(200);
+      const row = (list.data.items ?? list.data).find((r: any) => r.id === reel.id);
+      expect(row.orderCount).toBe(1);
     });
   });
 

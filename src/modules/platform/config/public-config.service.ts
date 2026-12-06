@@ -1,12 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { PRICING } from '../../../common/utils/pricing';
+import { TIP_CHIPS, getCheckoutLimit } from '../../../common/utils/checkout-config';
 import { paymentsEnabled } from '../../../common/utils/payments';
 import { SupportService } from '../support/support.service';
 import { CatalogService } from '../../discovery/catalog/catalog.service';
 import { CuisinesService } from '../../discovery/catalog/cuisines.service';
 import { PremiumService } from '../../kitchen/portal/premium/premium.service';
-import { PLATFORM_COMMISSION_PERCENT } from '../../kitchen/portal/payouts/payouts.service';
+import { getPlatformCommissionPercent } from '../../../common/utils/commission';
 import { MONTHLY_CYCLE_WEEKS, PRICE_PER_MEAL_RS } from '../../kitchen/portal/subscriptions/kitchen-subscriptions.service';
 import {
   CUSTOMER_ONBOARDING_SLIDES,
@@ -48,7 +49,10 @@ export class PublicConfigService {
         coinValueRs: 1,
       },
       /** Percent of delivered-order revenue FreshBhoj keeps from a kitchen partner (what payouts actually deduct). */
-      partnerCommissionPercent: PLATFORM_COMMISSION_PERCENT,
+      partnerCommissionPercent: getPlatformCommissionPercent(),
+      /** Optional tip at checkout: quick chips (<= max) and the owner-configured max. Custom amounts up to `maxRs`. */
+      tip: { maxRs: getCheckoutLimit('tipMaxRs'), chips: TIP_CHIPS.filter((c) => c <= getCheckoutLimit('tipMaxRs')) },
+      scheduling: { maxDaysAhead: getCheckoutLimit('scheduleMaxDays'), bufferMins: getCheckoutLimit('scheduleBufferMins') },
       paymentsEnabled: enabled,
       paymentMethods: [
         { value: 'COD', label: 'Cash on delivery', available: true },

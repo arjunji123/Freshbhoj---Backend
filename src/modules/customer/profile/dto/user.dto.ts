@@ -75,3 +75,10 @@ export class UpdateFcmTokenDto {
   @IsString()
   fcmToken: string;
 }
+
+export class SaveProfileImageUrlDto {
+  @ApiProperty({ example: 'https://res.cloudinary.com/.../users/profile-images/<id>/<uuid>' })
+  @IsString()
+  @MaxLength(1000)
+  url: string;
+}

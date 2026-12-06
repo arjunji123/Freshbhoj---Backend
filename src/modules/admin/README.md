@@ -69,3 +69,48 @@ if (q.format === 'csv') {
 ## Operations (`admin/ops/*`, in `catalog/admin-ops.ts`)
 - `GET|POST /admin/ops/areas`, `PATCH|DELETE /admin/ops/areas/:id` - serviceable areas (city/locality/PIN); list adds a per-city count, CSV export.
 - `GET|POST /admin/ops/delivery-partners`, `PATCH|DELETE .../:id` (delete refused when linked to orders: deactivate), `POST .../assign/:orderId {partnerId|null}`.
+
+## Platform controls (`admin/platform/*`, `admin/legal/*`, `admin/reports/*`)
+- `GET|PUT /admin/platform/app-availability`: maintenance + min/latest versions (stored in `app_configs` key `platform.appStatus`, 15s cache). Public `GET /config/app-status`. While maintenance is active a global guard answers every customer/partner write with 503 `{ code: 'MAINTENANCE' }` (GET, `*/token/refresh`, `*/logout`, `/admin/*`, `/health` stay open).
+- Commission: `pricing.partnerCommissionPercent` in `PATCH /admin/content/config` (0-50, default 10); `PATCH /admin/kitchens/:id/commission {percent|null}` per-kitchen override. `orders.commissionPercent` is frozen at creation; all payout/earnings/commission SQL uses `sumNetSql()` (`common/utils/commission.ts`) per order, legacy NULL rows fall back to kitchen override then the current platform value.
+- Refund `to: 'MANUAL'` records an `order.refund.owed` audit entry (no wallet credit) and counts against the refundable amount.
+- Legal: `GET /admin/legal`, `GET|PUT|DELETE /admin/legal/:key` (terms, privacy, content, refund), revisions + restore (last 20), 409 on stale `expectedVersion`. Public `/legal/:key` returns `sections` (derived from `##` headings), `markdown`, `edited`, `version`.
+- Reports: `GET /admin/reports/summary|cities|:type` (sales, orders-by-status, commission, refunds, payouts, signups, top-kitchens, top-dishes), `from/to/city`, `format=csv`.
+
+## Broadcasts + push (`admin/broadcasts/*`, `cron/broadcasts`, `modules/platform/push/*`)
+- `GET /admin/broadcasts` (list: `status`, `audience`, `q`, `from/to`, sort `createdAt|scheduledAt|sentAt|status|targetedCount`; adds `summary {usedLast24h, dailyLimit, scheduled, pushEnabled}`), `GET /admin/broadcasts/:id`.
+- `GET /admin/broadcasts/audience` live size + push-capable device counts. Flat params: `audience=CUSTOMERS|KITCHENS|BOTH`, `customerSegment=ALL|CITY|ORDERED_RECENT|NEVER_ORDERED|SUBSCRIBERS` (+ `customerCity`, `customerDays`), `kitchenSegment=ALL|STATUS` (+ `kitchenStatus`, `kitchenCity`). Demo kitchens (and their orders/plans) are ignored unless `SHOW_DEMO_DATA=true`.
+- `POST /admin/broadcasts` `{...audience, title(<=65), body(<=240), deepLink?, kind: PROMOTION|SERVICE, sendAt?, confirmAudience?}`: sends now, or schedules with `sendAt`. Audiences over 100 answer `409 CONFIRM_REQUIRED {audienceSize}` until `confirmAudience` equals the size. Max `BROADCAST_MAX_PER_DAY` (default 10) per 24 h -> `429 BROADCAST_RATE_LIMIT`. `deepLink` must be a whitelisted in-app path (`/k/<slug>` of a live kitchen, `/orders`, `/subscriptions`, `/wallet`, `/explore`, `/referral`, `/meal/<id>`... or `/partner/...` for kitchens) and needs a single audience.
+- `POST /admin/broadcasts/:id/send-now`, `POST /admin/broadcasts/:id/cancel` (SCHEDULED only), `POST /admin/broadcasts/test {phone,title,body,deepLink?}` ([Test] to one account, not counted, no Broadcast row).
+- `GET|POST /cron/broadcasts` sends every due broadcast; same `CRON_SECRET` contract as `cron/payout-batches`. Not in `vercel.json` (a 5-minute schedule needs the Vercel Pro plan): schedule it externally, or add `{ "path": "/api/v1/cron/broadcasts", "schedule": "*/5 * * * *" }`. Each broadcast is claimed atomically (SCHEDULED -> SENDING); a stale SENDING (>10 min) is retried and never notifies twice (unique `(userId, broadcastId)`, kitchen rows de-duped by `data.broadcastId`).
+- Customers get a stored `customer_notifications` row shown as category `BROADCAST` in `GET /customer/notifications` (`data.deepLink`); kitchens get a normal `notifications` row (`data.broadcast`, `data.deepLink`).
+- Device tokens: `POST /customer/devices`, `POST /customer/devices/unregister`, `POST /partner/devices`, `POST /partner/devices/unregister`. `PushService` (FCM, no-op without `FIREBASE_*`): batches of 500, dead tokens deleted, customer prefs respected (`orderUpdates` for ORDER/SUBSCRIPTION, `promotions` for PROMOTION, SERVICE always). Transactional pushes are fire-and-forget (order status, new order / cancelled, review reply, subscription approve/reject/pause, kitchen notifications); on serverless hosting a push started after the response may be frozen, bulk broadcasts are awaited.
+
+## Roles and permissions (multi-admin)
+Source of truth: `core/admin-permissions.ts`. Permissions are `resource:action` (actions: `read`, `write`, `delete`, `money`, `hide`); `self` is allowed for every role (`/admin/auth/me`, `logout`, `logout-all`).
+
+- **Owner** signs in with `ADMIN_ACCESS_CODE`. Always `OWNER`, can never be locked or deleted, token has no `adminId` (old tokens without it are treated as OWNER).
+- **Staff** (`AdminAccount`, managed under `admin/staff`, owner only) sign in with their own code: `fba_<10 char lookup id>_<32 char secret>`. It is shown once on create/rotate; only a scrypt hash is stored. Per-account lockout after 5 failures for 15 min, on top of the IP lockout. The guard re-reads the account on every request (`isActive`, `tokenVersion`), so rotate, deactivate, delete and `logout-all` take effect immediately.
+- 403 body: `{ code: 'ADMIN_FORBIDDEN', permission, role, message: 'Your role (X) is not allowed to ...' }`.
+
+| Role | Can |
+|---|---|
+| OWNER | everything |
+| ADMIN | everything except `staff:*`, any `:delete`, `config:write`, `platform:write` |
+| SUPPORT | read dashboard/users/kitchens/orders/subscriptions/bhojai; `support` read+write; `moderation` read+hide |
+| FINANCE | read everywhere except `staff`/`security`; plus `payments` write+money, `orders:money` (refunds) |
+| VIEWER | read everywhere except `staff`/`security` |
+
+Resources: dashboard, users, kitchens, orders, subscriptions, catalog, content, moderation, support, ops, payments, reports, ledger, audit, bhojai, security, platform, config, staff.
+
+W2F additions: Settings gains `orders.tipMaxRs`, `orders.scheduleMaxDays`, `orders.scheduleBufferMins`, `orders.schedulePromoteLeadMins`, `coupons.kitchenMaxPercent`, `coupons.kitchenMaxFlatRs`. Coupons list filters `kitchenId` and `createdBy` (PLATFORM|KITCHEN) and returns `createdBy` + `kitchen`. Support lists `source` (BHOJAI|ORDER_HELP), `issueType`, `orderId`; the detail returns the customer `thread` and order context, and `POST /admin/content/support/:id/reply` answers an order-help ticket. `POST /admin/orders/scheduled/promote` runs the scheduled-order promoter on demand (same job as the `/cron/scheduled-orders` cron).
+
+**Declaring permissions on a new controller:** `@AdminOnly('Area', 'resource')` on the class; the action defaults from the HTTP verb (GET read, POST/PATCH/PUT write, DELETE delete). Override per route with `@AdminPerm('payments:money')`. A boot check (`admin-route-check.service.ts`) throws if any `/admin` route has no guard or no resource, so a forgotten declaration cannot ship.
+
+**Audit:** every row carries `actorId/actorName/actorRole` (`entry.actor ?? currentAdminActor()`, set per request by `AdminAuditInterceptor` through an `AsyncLocalStorage`). Filters `actor` (id or `owner`) and `actorRole`; the CSV has Actor columns.
+
+## BhojAI viewer, security and ledger
+- `admin/bhojai`: `conversations` (filters kitchen, status, escalated, error, tool, text, dates), `conversations/:id` (audited as `bhojai.view`, phone numbers masked in text), `stats`. Kitchen BhojAI only: customer Bhoju is stateless and BhojAI stores no token counts, so usage is messages and tool calls.
+- `admin/security` (owner and ADMIN only): `otp-logs` (phone masked to last 4; `POST otp-logs/:id/reveal-phone` is audited), `sessions` (customer + kitchen refresh tokens; no token values or hashes), `sessions/:type/:id/revoke`, `sessions/revoke-subject`, `sessions/force-logout-all` (`{scope, confirm:'LOGOUT ALL'}`). Refresh tokens rotate, so "last sign-in" is the row's `createdAt`.
+- `admin/ledger`: one UNION read model over customer wallet, coins and kitchen wallet; CSV capped at 10k. `admin/users/:id/wallet-transactions` and `/coin-transactions` back the user drawer.
+- Admin wallet/coin adjustments are stored as reason `ADMIN_ADJUSTMENT` with the admin's reason in `note` (never returned to customers). Customer clients must label `ADMIN_ADJUSTMENT` ("Adjustment by FreshBhoj"). Migrations: `20261216000000` adds the enum values (own migration, Postgres needs the commit), `20261216010000` adds notes, staff table, audit actor columns and backfills old customer-wallet adjustments (old coin adjustments cannot be recovered).

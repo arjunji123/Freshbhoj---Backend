@@ -11,6 +11,9 @@ export class OperatingHoursDayDto {
   @ApiProperty({ example: false })
   isClosed: boolean;
 
+  @ApiProperty({ example: false, description: 'A session closes after midnight (explicit opt-in)' })
+  isOvernight: boolean;
+
   @ApiPropertyOptional({ nullable: true, example: '09:00' })
   session1Start: string | null;
 
@@ -56,4 +59,7 @@ export class WeeklyScheduleDto {
 
   @ApiProperty({ type: [HolidayOverrideDto], description: 'Upcoming overrides only, capped ~60 days out' })
   holidays: HolidayOverrideDto[];
+
+  @ApiProperty({ description: 'Closed days grouped into ranges: [{ from, to, message, days }]' })
+  closures: Array<{ from: string; to: string; message: string | null; days: number }>;
 }

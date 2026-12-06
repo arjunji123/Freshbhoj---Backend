@@ -188,6 +188,10 @@ describe('customer browse (public + personalised GETs)', () => {
     }
     const cfg = await api.get('/config/pricing');
     expectShape(cfg.data, { deliveryFeeRs: 'number', freeDeliveryAboveRs: 'number', taxRatePercent: 'number', minOrderValueRs: 'number', paymentsEnabled: 'boolean', paymentMethods: 'array' });
+    const refund = await api.get('/legal/refund');
+    expect(refund.status).toBe(200);
+    expect(refund.data).toMatchObject({ key: 'refund', title: 'Refund & Cancellation Policy' });
+    expect(refund.data.sections.length).toBeGreaterThan(3);
     const svc = await api.get('/catalog/serviceability', { query: { locality: 'Nowhereville' } });
     expect(svc.data).toMatchObject({ serviceable: false });
     expect(svc.data.nearbyAreas.length).toBeGreaterThan(0);

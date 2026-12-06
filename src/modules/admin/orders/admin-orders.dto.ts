@@ -38,7 +38,11 @@ export class AdminOrderStatusDto {
 export class AdminRefundDto {
   @ApiProperty({ description: 'Whole rupees' }) @Type(() => Number) @IsInt() @Min(1) @Max(1_000_000) amount: number;
   @ApiProperty() @IsString() @IsNotEmpty() @MaxLength(300) reason: string;
-  @ApiPropertyOptional({ enum: ['WALLET'], default: 'WALLET' }) @IsOptional() @IsIn(['WALLET']) to?: 'WALLET';
+  @ApiPropertyOptional({
+    enum: ['WALLET', 'MANUAL'], default: 'WALLET',
+    description: 'WALLET credits the customer wallet. MANUAL (no gateway exists: UPI/card) records a "refund owed" entry for ops to pay out',
+  })
+  @IsOptional() @IsIn(['WALLET', 'MANUAL']) to?: 'WALLET' | 'MANUAL';
   @ApiPropertyOptional({ description: 'Same key + same order => replay returns the original refund, no second credit' })
   @IsOptional() @IsString() @MaxLength(100) idempotencyKey?: string;
 }

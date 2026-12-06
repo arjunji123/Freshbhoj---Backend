@@ -7,7 +7,7 @@ import {
   ListAdminPlansQuery, ListAdminSubscriptionsQuery,
 } from './admin-subscriptions.dto';
 
-@AdminOnly('Subscriptions')
+@AdminOnly('Subscriptions', 'subscriptions')
 @Controller('admin/subscriptions')
 export class AdminSubscriptionsController {
   constructor(private readonly service: AdminSubscriptionsService) {}

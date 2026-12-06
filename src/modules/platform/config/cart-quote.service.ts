@@ -85,7 +85,7 @@ export class CartQuoteService {
     });
 
     const itemsTotal = lines.reduce((s, l) => s + l.lineTotal, 0);
-    const coupon = await this.coupons.evaluate(dto.couponCode, itemsTotal);
+    const coupon = await this.coupons.evaluate(dto.couponCode, itemsTotal, undefined, meals[0].kitchenId);
     const pricing = buildPriceBreakdown(itemsTotal, coupon.discount, 0);
 
     const k = meals[0].kitchen;

@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Post, Req } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation, ApiTags, ApiResponse } from '@nestjs/swagger';
 import { ClientIp } from '../../../common/decorators/client-ip.decorator';
 import { ADMIN_TAG_PREFIX } from '../admin.constants';
-import { AdminOnly, AdminPublicRoute, AuditAction } from '../core/admin.decorators';
+import { AdminOnly, AdminPerm, AdminPublicRoute, AuditAction } from '../core/admin.decorators';
 import { AdminAuthService } from './admin-auth.service';
 import { AdminLoginDto } from './admin-auth.dto';
 
@@ -15,12 +15,12 @@ export class AdminAuthController {
   @Post('login')
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Exchange the owner access code for a 12h admin token',
+    summary: 'Exchange an access code (owner or staff) for a 12h admin token',
     description:
       'No phone/OTP. Send `{ "code": "<ADMIN_ACCESS_CODE>" }`. Max 5 failures / 15 min per IP and 20 / hour overall, then 429 with `retryAfterSeconds`. 503 `ADMIN_NOT_CONFIGURED` if the server has no (or a too-short) access code.',
   })
   @ApiOkResponse({
-    description: 'data: { token, expiresAt, expiresInSeconds }',
+    description: 'data: { token, expiresAt, expiresInSeconds, role, name }',
     schema: {
       example: {
         success: true,
@@ -38,13 +38,25 @@ export class AdminAuthController {
   }
 
   @AdminOnly()
+  @AdminPerm('self')
   @Get('me')
-  @ApiOperation({ summary: 'Who am I (also validates the token)' })
+  @ApiOperation({ summary: 'Who am I: name, role, permissions (also validates the token)' })
   me(@Req() req: any) {
-    return { role: 'OWNER', expiresAt: new Date(req.admin.exp * 1000).toISOString() };
+    return this.auth.me(req.admin);
   }
 
   @AdminOnly()
+  @AdminPerm('self')
+  @AuditAction('auth.logout-all', 'Admin')
+  @Post('logout-all')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Sign this admin out on every device (invalidates all issued tokens)' })
+  logoutAll(@Req() req: any) {
+    return this.auth.logoutAll({ id: req.admin.adminId, name: req.admin.name, role: req.admin.role });
+  }
+
+  @AdminOnly()
+  @AdminPerm('self')
   @AuditAction('auth.logout')
   @Post('logout')
   @HttpCode(200)

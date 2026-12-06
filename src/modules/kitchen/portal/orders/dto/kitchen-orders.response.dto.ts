@@ -46,6 +46,15 @@ export class KitchenOrderCardDto {
   @ApiProperty({ example: 428, description: 'What the customer paid — the kitchen’s payout is computed separately' })
   totalAmount: number;
 
+  @ApiProperty({ example: 20, description: 'Optional customer tip (rupees), included in totalAmount; passes 100% to the kitchen, no commission' })
+  tipAmount: number;
+
+  @ApiProperty({ enum: ['NOW', 'SCHEDULED'], example: 'NOW' })
+  slotType: string;
+
+  @ApiPropertyOptional({ nullable: true, example: '2026-09-04T07:30:00.000Z', description: 'Delivery slot of a scheduled order' })
+  scheduledFor: string | null;
+
   @ApiProperty({ type: KitchenOrderCustomerDto })
   customer: KitchenOrderCustomerDto;
 

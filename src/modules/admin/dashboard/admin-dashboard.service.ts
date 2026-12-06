@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
-import { PLATFORM_COMMISSION_PERCENT, commissionBaseToNet } from '../../kitchen/portal/payouts/payouts.service';
+import { getPlatformCommissionPercent, sumNetSql } from '../../../common/utils/commission';
 import { DashRange, TimeseriesMetric, TopBy } from './dashboard.dto';
 
 const IST_OFFSET_MS = 330 * 60_000;
@@ -80,7 +80,7 @@ export class AdminDashboardService {
         FROM "orders" WHERE "createdAt" >= ${ts(start)} AND "createdAt" < ${ts(end)}`,
       this.prisma.$queryRaw<any[]>`
         SELECT count(*)::bigint AS delivered,
-          COALESCE(sum(GREATEST("itemsTotal" - "discount", 0)), 0)::bigint AS base
+          COALESCE(sum(GREATEST("itemsTotal" - "discount", 0)), 0)::bigint AS base, ${sumNetSql('"orders"')}::bigint AS net
         FROM "orders" WHERE "status" = 'DELIVERED' AND "deliveredAt" >= ${ts(start)} AND "deliveredAt" < ${ts(end)}`,
       this.prisma.$queryRaw<any[]>`
         SELECT count(*)::bigint AS c FROM "users" WHERE "createdAt" >= ${ts(start)} AND "createdAt" < ${ts(end)}`,
@@ -113,7 +113,7 @@ export class AdminDashboardService {
       newUsers: n(users[0].c),
       activeUsers: n(activeUsers[0].c),
       newKitchens: n(kitchens[0].c),
-      platformCommissionRs: base - commissionBaseToNet(base),
+      platformCommissionRs: base - n(delivered[0].net),
       walletTopupsRs: n(topups[0].rs),
       refundsRs: n(refunds[0].rs),
       refundedOrders: n(refunds[0].c),
@@ -133,7 +133,7 @@ export class AdminDashboardService {
     return {
       range,
       period: { from: ymd(w.start), to: ymd(new Date(w.end.getTime() - 1)), previousFrom: ymd(w.prevStart), previousTo: ymd(new Date(w.prevEnd.getTime() - 1)), days: w.days },
-      commissionPercent: PLATFORM_COMMISSION_PERCENT,
+      commissionPercent: getPlatformCommissionPercent(),
       definitions: {
         orders: 'Orders created in the period, excluding unpaid PENDING_PAYMENT carts',
         gmvRs: 'Sum of totalAmount of orders not PENDING_PAYMENT/CANCELLED, by creation time',
@@ -195,9 +195,9 @@ export class AdminDashboardService {
           SELECT ${istDay('"createdAt"')} AS d, count(*)::bigint AS v FROM "users"
           WHERE "createdAt" >= ${ts(w.start)} AND "createdAt" < ${ts(w.end)} GROUP BY 1`;
       } else {
-        // Per-day commission would round per day; sum the base and convert per day.
+        // Commission = base - kitchen net, each order at its own frozen commission %.
         rows = await this.prisma.$queryRaw`
-          SELECT ${istDay('"deliveredAt"')} AS d, COALESCE(sum(GREATEST("itemsTotal" - "discount", 0)),0)::bigint AS v FROM "orders"
+          SELECT ${istDay('"deliveredAt"')} AS d, (COALESCE(sum(GREATEST("itemsTotal" - "discount", 0)),0) - ${sumNetSql('"orders"')})::bigint AS v FROM "orders"
           WHERE "status" = 'DELIVERED' AND "deliveredAt" >= ${ts(w.start)} AND "deliveredAt" < ${ts(w.end)} GROUP BY 1`;
       }
       const map = new Map(rows.map((r) => [new Date(r.d).toISOString().slice(0, 10), n(r.v)]));
@@ -205,7 +205,7 @@ export class AdminDashboardService {
       for (let i = 0; i < w.days; i++) {
         const date = ymd(new Date(w.start.getTime() + i * DAY_MS));
         const raw = map.get(date) ?? 0;
-        points.push({ date, value: metric === 'commission' ? raw - commissionBaseToNet(raw) : raw });
+        points.push({ date, value: raw });
       }
       return { metric, range, unit: metric === 'gmv' || metric === 'commission' ? 'INR' : 'count', total: points.reduce((s, p) => s + p.value, 0), points };
     });

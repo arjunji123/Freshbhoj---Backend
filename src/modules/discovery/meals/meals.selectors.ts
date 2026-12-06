@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { ratingOrNull } from '../../../common/utils/rating';
 import { isKitchenOpenNow } from '../../../common/utils/kitchen';
+import { loadClosures } from '../../../common/utils/closures';
 
 /**
  * The exact shape every meal *card* in the app needs (Home feed, kitchen menu,
@@ -217,4 +218,21 @@ function buildMacroSplit(
     carbsPercent,
     fatPercent: 100 - proteinPercent - carbsPercent,
   };
+}
+
+/**
+ * Meal cards compute "open" from the weekly schedule only (the card select is built once at module load, so it
+ * cannot carry "today's" holiday override). This applies scheduled closures afterwards: a dish whose kitchen is
+ * closed today becomes not orderable and carries `kitchen.closure` ("Closed until <date>").
+ */
+export async function applyMealClosures<T extends { isOrderable: boolean; kitchen: { id: string; isOpenNow: boolean } }>(
+  prisma: import('../../../prisma/prisma.service').PrismaService,
+  cards: T[],
+): Promise<T[]> {
+  const closures = await loadClosures(prisma, cards.map((c) => c.kitchen.id));
+  if (!closures.size) return cards;
+  return cards.map((c) => {
+    const closure = closures.get(c.kitchen.id);
+    return closure ? { ...c, isOrderable: false, kitchen: { ...c.kitchen, isOpenNow: false, closure } } : c;
+  });
 }

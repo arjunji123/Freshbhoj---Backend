@@ -2,7 +2,7 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsOptional } from 'class-validator';
 import { PaginationQueryDto } from '../../../../common/dto/pagination.dto';
 
-export const NOTIFICATION_CATEGORIES = ['ORDER', 'SUBSCRIPTION', 'WALLET'] as const;
+export const NOTIFICATION_CATEGORIES = ['ORDER', 'SUBSCRIPTION', 'WALLET', 'BROADCAST'] as const;
 export type CustomerNotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 
 export class NotificationsQueryDto extends PaginationQueryDto {

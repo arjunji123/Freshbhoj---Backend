@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { AdminActor, currentAdminActor } from '../core/admin-actor';
 
 const SENSITIVE = /code|password|token|secret|otp/i;
 const MAX_STR = 500;
@@ -28,6 +29,8 @@ export interface AdminAuditEntry {
   summary: string;
   metadata?: unknown;
   ip?: string | null;
+  /** Defaults to the signed-in admin of the current request (AsyncLocalStorage set by AdminGuard). */
+  actor?: AdminActor | null;
 }
 
 @Injectable()
@@ -38,8 +41,12 @@ export class AdminAuditService {
   /** Never throws: auditing must not break the request it describes. */
   async log(entry: AdminAuditEntry): Promise<void> {
     try {
+      const actor = entry.actor ?? currentAdminActor() ?? null;
       await this.prisma.adminAuditLog.create({
         data: {
+          actorId: actor?.id ?? null,
+          actorName: actor?.name ?? null,
+          actorRole: actor?.role ?? null,
           action: entry.action.slice(0, 120),
           entityType: entry.entityType ?? null,
           entityId: entry.entityId ?? null,

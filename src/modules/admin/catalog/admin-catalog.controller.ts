@@ -8,7 +8,7 @@ import {
   SetMealBestsellerDto, UpdateCategoryDto, UpdateCuisineDto, UpdateMealDto,
 } from './admin-catalog.dto';
 
-@AdminOnly('Catalog')
+@AdminOnly('Catalog', 'catalog')
 @Controller('admin/catalog')
 export class AdminCatalogController {
   constructor(private readonly service: AdminCatalogService) {}

@@ -7,7 +7,7 @@ import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, Min } from 'class-valid
 import { Prisma, ReelCampaignStatus, ReelStatus } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { ReviewsService } from '../../discovery/reviews/reviews.service';
-import { AdminOnly, AuditAction } from '../core/admin.decorators';
+import { AdminOnly, AdminPerm, AuditAction } from '../core/admin.decorators';
 import { AdminAuditService } from '../audit/admin-audit.service';
 import {
   AdminBadRequest, AdminListQueryDto, ApiAdminList, CSV_MAX_ROWS, buildOrderBy, csvResponse, dateRangeFilter, paginate,
@@ -144,7 +144,7 @@ export class AdminReelsService {
   }
 }
 
-@AdminOnly('Content · Reels')
+@AdminOnly('Content · Reels', 'moderation')
 @Controller('admin/content/reels')
 export class AdminReelsController {
   constructor(private readonly svc: AdminReelsService) {}
@@ -154,7 +154,7 @@ export class AdminReelsController {
 
   @Get(':id') detail(@Param('id') id: string) { return this.svc.detail(id); }
 
-  @Patch(':id/hidden') @AuditAction('reel.hide', 'Reel')
+  @Patch(':id/hidden') @AdminPerm('moderation:hide') @AuditAction('reel.hide', 'Reel')
   @ApiOperation({ summary: 'Hide/unhide via moderation. Hiding archives the reel (kitchen cannot resume it); unhide restores PUBLISHED' })
   hidden(@Param('id') id: string, @Body() dto: HideBody) { return this.svc.setHidden(id, dto); }
 
@@ -243,7 +243,7 @@ export class AdminStoriesService {
   }
 }
 
-@AdminOnly('Content · Stories')
+@AdminOnly('Content · Stories', 'moderation')
 @Controller('admin/content/stories')
 export class AdminStoriesController {
   constructor(private readonly svc: AdminStoriesService) {}
@@ -253,7 +253,7 @@ export class AdminStoriesController {
 
   @Get(':id') detail(@Param('id') id: string) { return this.svc.detail(id); }
 
-  @Post(':id/remove') @AuditAction('story.remove', 'KitchenStory')
+  @Post(':id/remove') @AdminPerm('moderation:hide') @AuditAction('story.remove', 'KitchenStory')
   @ApiOperation({ summary: 'Take a story down (isActive=false). 409 if already removed' })
   remove(@Param('id') id: string, @Body() _b: ReasonBody) { return this.svc.remove(id); }
 
@@ -286,6 +286,7 @@ export class AdminReviewsService {
   private static readonly SELECT = {
     id: true, rating: true, comment: true, photos: true, tags: true, isVerified: true, likeCount: true,
     isHidden: true, hiddenReason: true, hiddenAt: true, createdAt: true, orderId: true,
+    replyText: true, replyAt: true, replyUpdatedAt: true,
     user: { select: { id: true, fullName: true, phone: true } },
     kitchen: { select: { id: true, name: true } },
     meal: { select: { id: true, name: true } },
@@ -315,6 +316,7 @@ export class AdminReviewsService {
         { header: 'Verified', value: (r: any) => r.isVerified },
         { header: 'Hidden', value: (r: any) => r.isHidden },
         { header: 'Hidden reason', value: (r: any) => r.hiddenReason },
+        { header: 'Kitchen reply', value: (r: any) => r.replyText },
         { header: 'Created', value: (r: any) => r.createdAt },
       ], rows);
     }
@@ -367,7 +369,7 @@ export class AdminReviewsService {
   }
 }
 
-@AdminOnly('Content · Reviews')
+@AdminOnly('Content · Reviews', 'moderation')
 @Controller('admin/content/reviews')
 export class AdminReviewsController {
   constructor(private readonly svc: AdminReviewsService) {}
@@ -377,7 +379,7 @@ export class AdminReviewsController {
 
   @Get(':id') detail(@Param('id') id: string) { return this.svc.detail(id); }
 
-  @Patch(':id/hidden') @AuditAction('review.hide', 'Review')
+  @Patch(':id/hidden') @AdminPerm('moderation:hide') @AuditAction('review.hide', 'Review')
   @ApiOperation({ summary: 'Hide/unhide a review; kitchen + dish rating aggregates are recomputed excluding hidden reviews' })
   hidden(@Param('id') id: string, @Body() dto: HideBody) { return this.svc.setHidden(id, dto); }
 

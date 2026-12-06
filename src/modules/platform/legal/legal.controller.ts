@@ -1,6 +1,6 @@
-import { Controller, Get, NotFoundException, Param } from '@nestjs/common';
+import { Controller, Get, Header, Param } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
-import { LEGAL_DOCUMENTS } from './legal.constants';
+import { LegalService } from './legal.service';
 import { LegalDocumentDto } from './dto/legal.response.dto';
 import { Public } from '../../../common/decorators/public.decorator';
 import { ApiEnvelope, ApiEnvelopeArray, ApiEnvelopeError } from '../../../common/decorators/api-envelope.decorator';
@@ -8,23 +8,25 @@ import { ApiEnvelope, ApiEnvelopeArray, ApiEnvelopeError } from '../../../common
 @ApiTags('Platform · Legal')
 @Controller('legal')
 export class LegalController {
+  constructor(private readonly legal: LegalService) {}
+
   @Public()
   @Get()
   @ApiOperation({ summary: 'Every legal document (Terms, Privacy, Content Policy) with its sections' })
   @ApiEnvelopeArray(LegalDocumentDto)
-  list() {
-    return { message: 'Legal documents fetched', data: Object.values(LEGAL_DOCUMENTS) };
+  @Header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
+  async list() {
+    return { message: 'Legal documents fetched', data: await this.legal.listPublic() };
   }
 
   @Public()
   @Get(':key')
   @ApiOperation({ summary: 'One legal document' })
-  @ApiParam({ name: 'key', enum: ['terms', 'privacy', 'content'] })
+  @ApiParam({ name: 'key', enum: ['terms', 'privacy', 'content', 'refund'] })
   @ApiEnvelope(LegalDocumentDto)
   @ApiEnvelopeError(404, 'Unknown document')
-  getOne(@Param('key') key: string) {
-    const doc = (LEGAL_DOCUMENTS as Record<string, (typeof LEGAL_DOCUMENTS)[keyof typeof LEGAL_DOCUMENTS]>)[key];
-    if (!doc) throw new NotFoundException('That document does not exist');
-    return { message: 'Legal document fetched', data: doc };
+  @Header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
+  async getOne(@Param('key') key: string) {
+    return { message: 'Legal document fetched', data: await this.legal.getPublic(key) };
   }
 }

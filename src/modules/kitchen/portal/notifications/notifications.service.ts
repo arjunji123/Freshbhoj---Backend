@@ -2,17 +2,18 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { NotificationCategory, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { paginate, toSkip } from '../../../../common/dto/pagination.dto';
+import { PushService } from '../../../platform/push/push.service';
 
 /**
  * In-app notification feed for the kitchen-partner app. Purely a local table —
- * no push/FCM send happens anywhere (`firebase-admin` in this codebase is
- * configured for Cloud Storage only, `admin.messaging()` is never called).
+ * `create` also fires a best-effort push to the partner's registered devices
+ * (`PushService`, a no-op without FIREBASE_* credentials).
  * Other modules (orders, FSSAI assistance) call `create`/`createOrderNotification`
  * to add to a partner's feed; this service never calls out to them.
  */
 @Injectable()
 export class NotificationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly push: PushService) {}
 
   async list(accountId: string, category?: NotificationCategory, page = 1, limit = 20) {
     const where: Prisma.NotificationWhereInput = { accountId, ...(category && { category }) };
@@ -52,9 +53,11 @@ export class NotificationsService {
 
   /** General-purpose creator — other modules call this (or the more specific helpers below). */
   async create(accountId: string, category: NotificationCategory, title: string, body: string, data?: Record<string, unknown>) {
-    return this.prisma.notification.create({
+    const row = await this.prisma.notification.create({
       data: { accountId, category, title, body, data: (data ?? undefined) as Prisma.InputJsonValue },
     });
+    this.push.notifyAccount(accountId, { title, body, data: { type: 'PARTNER_NOTIFICATION', category, ...(data ?? {}) } });
+    return row;
   }
 
   /** Called from `OrdersService` the moment an order becomes PLACED. */

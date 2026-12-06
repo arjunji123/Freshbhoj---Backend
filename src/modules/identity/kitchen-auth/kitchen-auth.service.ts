@@ -23,6 +23,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { SmsService } from '../customer-auth/sms.service';
 import { normalizePhone } from '../../../common/utils/phone';
 import { getReviewerOtp } from '../../../common/utils/reviewer-phones';
+import { getSupportContact } from '../../../common/utils/support-contact';
 
 export interface KitchenTokenPair {
   accessToken: string;
@@ -75,6 +76,7 @@ export class KitchenAuthService {
         otp: hashedOtp,
         purpose: OtpPurpose.VERIFY_PHONE,
         expiresAt: new Date(Date.now() + expiryMinutes * 60_000),
+        ipAddress: ip === 'unknown' ? null : ip.slice(0, 64),
       },
     });
 
@@ -129,7 +131,7 @@ export class KitchenAuthService {
     // A suspended partner must not be handed a session (the guard would reject it anyway,
     // but login itself should fail loudly, like a banned customer does).
     if (account?.status === KitchenAccountStatus.SUSPENDED) {
-      throw new UnauthorizedException('Your partner account has been suspended. Please contact FreshBhoj support.');
+      throw await this.suspendedError(account.id);
     }
 
     if (!account) {
@@ -230,6 +232,7 @@ export class KitchenAuthService {
         this.prisma.kitchenDocument.deleteMany({ where: { accountId: account.id } }),
         this.prisma.kitchenBankAccount.deleteMany({ where: { accountId: account.id } }),
         this.prisma.kitchenRefreshToken.deleteMany({ where: { accountId: account.id } }),
+        this.prisma.deviceToken.deleteMany({ where: { accountId: account.id } }),
         this.prisma.kitchenAccount.update({
           where: { id: account.id },
           data: {
@@ -280,6 +283,11 @@ export class KitchenAuthService {
       throw new UnauthorizedException('This refresh token is not for a partner session');
     }
 
+    // Suspension revokes every refresh token, so the generic "revoked" error below would hide the real
+    // cause. A validly signed token for this account is proof enough to tell the partner why.
+    const owner = await this.prisma.kitchenAccount.findUnique({ where: { id: payload.sub }, select: { id: true, status: true } });
+    if (owner?.status === KitchenAccountStatus.SUSPENDED) throw await this.suspendedError(owner.id);
+
     // bcrypt hashes are salted, so we cannot look this up by an equality WHERE
     // clause on a freshly-computed hash. Load every active session for this
     // account and compare against each one to find the row that actually
@@ -299,7 +307,8 @@ export class KitchenAuthService {
     if (!stored) throw new UnauthorizedException('Refresh token not found or revoked');
 
     // Rotate: the presented token is single-use.
-    if (stored.account.status === KitchenAccountStatus.SUSPENDED || stored.account.status === KitchenAccountStatus.DELETED) {
+    if (stored.account.status === KitchenAccountStatus.SUSPENDED) throw await this.suspendedError(stored.account.id);
+    if (stored.account.status === KitchenAccountStatus.DELETED) {
       throw new UnauthorizedException('This partner account is no longer active');
     }
     const rotated = await this.prisma.kitchenRefreshToken.updateMany({
@@ -326,6 +335,26 @@ export class KitchenAuthService {
   // ──────────────────────────────────────────────────────────────────────────
   // INTERNAL
   // ──────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Structured suspended-account error. Keeps HTTP 401 (what every client already handles for a refused
+   * session) and adds `code: 'ACCOUNT_SUSPENDED'` + the admin's reason + support contacts, which the
+   * clients render on the suspended screen. The message still contains "suspended" for older clients.
+   */
+  private async suspendedError(accountId: string) {
+    const kitchen = await this.prisma.kitchen.findUnique({
+      where: { accountId },
+      select: { name: true, moderationReason: true, moderatedAt: true },
+    });
+    return new UnauthorizedException({
+      message: 'Your partner account has been suspended. Please contact FreshBhoj support.',
+      code: 'ACCOUNT_SUSPENDED',
+      reason: kitchen?.moderationReason ?? null,
+      suspendedAt: kitchen?.moderatedAt ?? null,
+      kitchenName: kitchen?.name ?? null,
+      support: getSupportContact(),
+    });
+  }
 
   private async generateTokenPair(account: KitchenAccount): Promise<KitchenTokenPair> {
     // `aud` is what keeps the two identity systems apart — the customer

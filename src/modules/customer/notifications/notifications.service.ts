@@ -3,6 +3,7 @@ import { OrderStatus, SubscriptionStatus } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { buildPageMeta } from '../../../common/dto/pagination.dto';
 import { CustomerNotificationCategory, NOTIFICATION_CATEGORIES } from './dto/notifications.dto';
+import { orderStatusCopy } from './order-copy';
 
 interface ReadState {
   /** Per-category effective marker: later of the global and the category marker. */
@@ -56,16 +57,18 @@ export class CustomerNotificationsService {
     }
     const wants = (c: CustomerNotificationCategory) => !category || category === c;
 
-    const [orderEvents, messages, wallet, subscriptions, counts, state] = await Promise.all([
+    const [orderEvents, messages, wallet, subscriptions, replies, broadcasts, counts, state] = await Promise.all([
       wants('ORDER') ? this.orderEvents(userId, window) : [],
       wants('ORDER') ? this.kitchenMessages(userId, window) : [],
       wants('WALLET') ? this.walletCredits(userId, window) : [],
       wants('SUBSCRIPTION') ? this.subscriptionEvents(userId, window) : [],
+      wants('ORDER') ? this.reviewReplies(userId, window) : [],
+      wants('BROADCAST') ? this.broadcastEntries(userId, window) : [],
       this.countsFor(userId, category),
       this.readState(userId),
     ]);
 
-    const merged = [...orderEvents, ...messages, ...wallet, ...subscriptions].sort(
+    const merged = [...orderEvents, ...messages, ...wallet, ...subscriptions, ...replies, ...broadcasts].sort(
       (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
     );
     const start = (page - 1) * limit;
@@ -150,6 +153,10 @@ export class CustomerNotificationsService {
         return (await this.prisma.orderMessage.count({ where: { id: rest, sender: 'KITCHEN', order: { userId } } }))
           ? 'ORDER'
           : null;
+      case 'review-reply':
+        return (await this.prisma.review.count({ where: { id: rest, userId, isHidden: false, replyText: { not: null } } })) ? 'ORDER' : null;
+      case 'broadcast':
+        return (await this.prisma.customerNotification.count({ where: { id: rest, userId } })) ? 'BROADCAST' : null;
       case 'wallet-transaction':
         return (await this.prisma.customerWalletTransaction.count({
           where: { id: rest, wallet: { userId }, type: 'CREDIT' },
@@ -220,6 +227,42 @@ export class CustomerNotificationsService {
     }));
   }
 
+  /** A kitchen replied to the customer's review (hidden reviews and deleted replies drop out). */
+  private async reviewReplies(userId: string, take: number): Promise<Entry[]> {
+    const rows = await this.prisma.review.findMany({
+      where: { userId, isHidden: false, replyText: { not: null } },
+      orderBy: { replyAt: 'desc' },
+      take,
+      select: { id: true, replyText: true, replyAt: true, kitchenId: true, kitchen: { select: { name: true } } },
+    });
+    return rows.map((r) => ({
+      id: `review-reply:${r.id}`,
+      category: 'ORDER' as const,
+      title: `${r.kitchen.name} replied to your review`,
+      body: r.replyText!.length > 140 ? `${r.replyText!.slice(0, 137)}...` : r.replyText!,
+      data: { reviewId: r.id, kitchenId: r.kitchenId },
+      createdAt: r.replyAt ?? new Date(0),
+    }));
+  }
+
+  /** Admin broadcasts delivered to this customer (stored rows, see `CustomerNotification`). */
+  private async broadcastEntries(userId: string, take: number): Promise<Entry[]> {
+    const rows = await this.prisma.customerNotification.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take,
+      select: { id: true, title: true, body: true, deepLink: true, broadcastId: true, createdAt: true },
+    });
+    return rows.map((r) => ({
+      id: `broadcast:${r.id}`,
+      category: 'BROADCAST' as const,
+      title: r.title,
+      body: r.body,
+      data: { ...(r.broadcastId && { broadcastId: r.broadcastId }), ...(r.deepLink && { deepLink: r.deepLink }) },
+      createdAt: r.createdAt,
+    }));
+  }
+
   private async walletCredits(userId: string, take: number): Promise<Entry[]> {
     const rows = await this.prisma.customerWalletTransaction.findMany({
       where: { wallet: { userId }, type: 'CREDIT' },
@@ -231,7 +274,12 @@ export class CustomerNotificationsService {
     return rows.map((r) => ({
       id: `wallet-transaction:${r.id}`,
       category: 'WALLET' as const,
-      title: r.reason === 'REFUND' ? `₹${r.amountRs} refunded to your wallet` : `₹${r.amountRs} added to your wallet`,
+      title:
+        r.reason === 'REFUND'
+          ? `₹${r.amountRs} refunded to your wallet`
+          : r.reason === 'ADMIN_ADJUSTMENT'
+            ? `₹${r.amountRs} credited to your wallet by FreshBhoj`
+            : `₹${r.amountRs} added to your wallet`,
       body: r.description,
       data: { walletTransactionId: r.id },
       createdAt: r.createdAt,
@@ -321,14 +369,17 @@ export class CustomerNotificationsService {
 
     const orderEventWhere = { order: { userId }, status: { not: OrderStatus.PENDING_PAYMENT } };
     const messageWhere = { sender: 'KITCHEN' as const, order: { userId } };
+    const replyWhere = { userId, isHidden: false, replyText: { not: null } };
     const walletWhere = { wallet: { userId }, type: 'CREDIT' as const };
     const subWhere = { userId, status: { not: SubscriptionStatus.PENDING } };
 
     const totals = await Promise.all([
       wants('ORDER') ? this.prisma.orderStatusEvent.count({ where: orderEventWhere }) : 0,
       wants('ORDER') ? this.prisma.orderMessage.count({ where: messageWhere }) : 0,
+      wants('ORDER') ? this.prisma.review.count({ where: replyWhere }) : 0,
       wants('WALLET') ? this.prisma.customerWalletTransaction.count({ where: walletWhere }) : 0,
       wants('SUBSCRIPTION') ? this.prisma.subscription.count({ where: subWhere }) : 0,
+      wants('BROADCAST') ? this.prisma.customerNotification.count({ where: { userId } }) : 0,
     ]);
 
     // Per-item reads of subscription entries: `subscription:<id>:<state>`
@@ -357,6 +408,11 @@ export class CustomerNotificationsService {
             where: { ...messageWhere, createdAt: after('ORDER'), id: { notIn: idsOf('order-message:') } },
           })
         : 0,
+      wants('ORDER')
+        ? this.prisma.review.count({
+            where: { ...replyWhere, replyAt: { ...(after('ORDER') ?? {}) }, id: { notIn: idsOf('review-reply:') } },
+          })
+        : 0,
       wants('WALLET')
         ? this.prisma.customerWalletTransaction.count({
             where: { ...walletWhere, createdAt: after('WALLET'), id: { notIn: idsOf('wallet-transaction:') } },
@@ -368,6 +424,11 @@ export class CustomerNotificationsService {
               userId,
               AND: [{ OR: subTimeOr(after('SUBSCRIPTION')) }, ...subRead.map((r) => ({ NOT: r }))],
             },
+          })
+        : 0,
+      wants('BROADCAST')
+        ? this.prisma.customerNotification.count({
+            where: { userId, createdAt: after('BROADCAST'), id: { notIn: idsOf('broadcast:') } },
           })
         : 0,
     ]);
@@ -399,21 +460,6 @@ export class CustomerNotificationsService {
   }
 
   private orderCopy(status: OrderStatus, orderNumber: string, kitchen: string, note: string | null) {
-    switch (status) {
-      case OrderStatus.PLACED:
-        return { title: 'Order placed', body: `Your order #${orderNumber} was sent to ${kitchen}.` };
-      case OrderStatus.ACCEPTED:
-        return { title: 'Order accepted', body: `${kitchen} accepted order #${orderNumber}.` };
-      case OrderStatus.PREPARING:
-        return { title: 'Being prepared', body: `${kitchen} is cooking order #${orderNumber}.` };
-      case OrderStatus.OUT_FOR_DELIVERY:
-        return { title: 'Out for delivery', body: `Order #${orderNumber} is on its way to you.` };
-      case OrderStatus.DELIVERED:
-        return { title: 'Order delivered', body: `Order #${orderNumber} was delivered. Enjoy your meal!` };
-      case OrderStatus.CANCELLED:
-        return { title: 'Order cancelled', body: note ? `Order #${orderNumber}: ${note}` : `Order #${orderNumber} was cancelled.` };
-      default:
-        return { title: 'Order update', body: `Order #${orderNumber} was updated.` };
-    }
+    return orderStatusCopy(status, orderNumber, kitchen, note);
   }
 }

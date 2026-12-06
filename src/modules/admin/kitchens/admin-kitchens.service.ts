@@ -1,3 +1,5 @@
+import { upcomingClosures } from '../../../common/utils/closures';
+import { resolveCommissionPercent } from '../../../common/utils/commission';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   DocumentStatus, KitchenAccountStatus, KitchenOnboardingStep, KitchenStatus, OrderStatus, Prisma,
@@ -187,7 +189,7 @@ export class AdminKitchensService {
     if (!kitchen) throw new NotFoundException(`Kitchen ${id} not found`);
 
     const since30 = new Date(Date.now() - 30 * 86_400_000);
-    const [byStatus, last30, recentOrders, recentReviews, ratingDist, activeSubs, fssaiRequest, lastAction] = await Promise.all([
+    const [byStatus, last30, recentOrders, recentReviews, ratingDist, activeSubs, fssaiRequest, lastAction, closures] = await Promise.all([
       this.prisma.order.groupBy({ by: ['status'], where: { kitchenId: id }, _count: { _all: true }, _sum: { totalAmount: true } }),
       this.prisma.order.aggregate({
         where: { kitchenId: id, createdAt: { gte: since30 }, status: { not: 'CANCELLED' } },
@@ -199,7 +201,7 @@ export class AdminKitchensService {
       }),
       this.prisma.review.findMany({
         where: { kitchenId: id }, orderBy: { createdAt: 'desc' }, take: 5,
-        select: { id: true, rating: true, comment: true, createdAt: true, isVerified: true, user: { select: { id: true, fullName: true } }, meal: { select: { id: true, name: true } } },
+        select: { id: true, rating: true, comment: true, createdAt: true, isVerified: true, replyText: true, replyAt: true, user: { select: { id: true, fullName: true } }, meal: { select: { id: true, name: true } } },
       }),
       this.prisma.review.groupBy({ by: ['rating'], where: { kitchenId: id }, _count: { _all: true } }),
       this.prisma.subscription.count({ where: { kitchenId: id, status: 'ACTIVE' } }),
@@ -210,6 +212,7 @@ export class AdminKitchensService {
           })
         : null,
       this.lastModerationAction(id),
+      upcomingClosures(this.prisma, id),
     ]);
 
     const st = (s: OrderStatus) => byStatus.find((r) => r.status === s);
@@ -231,13 +234,17 @@ export class AdminKitchensService {
         id: kitchen.id, name: kitchen.name, slug: kitchen.slug, username: kitchen.username, tagline: kitchen.tagline,
         description: kitchen.description, logoUrl: kitchen.logoUrl, coverImage: kitchen.coverImage,
         status: kitchen.status, isVerified: kitchen.isVerified, isAcceptingOrders: kitchen.isAcceptingOrders,
+        commissionPercentOverride: kitchen.commissionPercentOverride === null ? null : Number(kitchen.commissionPercentOverride),
+        effectiveCommissionPercent: resolveCommissionPercent(kitchen.commissionPercentOverride),
         kitchenType: kitchen.kitchenType, specialities: kitchen.specialities, capacity: kitchen.capacity,
         contactPhone: kitchen.contactPhone, addressLine: kitchen.addressLine, locality: kitchen.locality,
         city: kitchen.city, state: kitchen.state, pincode: kitchen.pincode,
         latitude: kitchen.latitude, longitude: kitchen.longitude, serviceRadiusKm: kitchen.serviceRadiusKm,
         prepTimeMins: kitchen.prepTimeMins, opensAt: kitchen.opensAt, closesAt: kitchen.closesAt,
+        moderationReason: kitchen.moderationReason, moderatedAt: kitchen.moderatedAt,
         createdAt: kitchen.createdAt, updatedAt: kitchen.updatedAt,
       },
+      closures,
       account: acc && {
         id: acc.id, phone: acc.phone, email: acc.email, ownerName: acc.ownerName, isPhoneVerified: acc.isPhoneVerified,
         status: acc.status, onboardingStep: acc.onboardingStep, submittedAt: acc.submittedAt, approvedAt: acc.approvedAt,
@@ -344,20 +351,20 @@ export class AdminKitchensService {
     if (k.status === 'ACTIVE') this.conflict('Kitchen is already ACTIVE.');
     if (k.status === 'SUSPENDED') this.conflict('Kitchen is SUSPENDED - use unsuspend instead.');
     if (k.status === 'PENDING') this.conflict('Kitchen is still PENDING review - use approve instead.');
-    const r = await this.prisma.kitchen.updateMany({ where: { id, status: 'PAUSED' }, data: { status: 'ACTIVE', isAcceptingOrders: true } });
+    const r = await this.prisma.kitchen.updateMany({ where: { id, status: 'PAUSED' }, data: { status: 'ACTIVE', isAcceptingOrders: true, moderationReason: null, moderatedAt: null } });
     if (!r.count) this.conflict('Kitchen state changed meanwhile; reload and retry.');
     return this.summary(id);
   }
 
-  async deactivate(id: string, _dto: DeactivateKitchenDto) {
+  async deactivate(id: string, dto: DeactivateKitchenDto) {
     const k = await this.load(id);
     if (k.status !== 'ACTIVE') this.conflict(`Only ACTIVE kitchens can be deactivated (this one is ${k.status}).`);
-    const r = await this.prisma.kitchen.updateMany({ where: { id, status: 'ACTIVE' }, data: { status: 'PAUSED', isAcceptingOrders: false } });
+    const r = await this.prisma.kitchen.updateMany({ where: { id, status: 'ACTIVE' }, data: { status: 'PAUSED', isAcceptingOrders: false, moderationReason: dto.reason?.trim() || null, moderatedAt: new Date() } });
     if (!r.count) this.conflict('Kitchen state changed meanwhile; reload and retry.');
     return this.summary(id);
   }
 
-  async suspend(id: string, _dto: SuspendKitchenDto) {
+  async suspend(id: string, dto: SuspendKitchenDto) {
     const k = await this.load(id);
     if (k.status === 'SUSPENDED') this.conflict('Kitchen is already SUSPENDED.');
     if (k.account?.status === 'DELETED') this.conflict('The partner account was deleted by the partner; nothing to suspend.');
@@ -365,7 +372,10 @@ export class AdminKitchensService {
       this.prisma.kitchen.update({
         where: { id },
         // Remember what the kitchen was (ACTIVE/PAUSED/PENDING + accepting flag) so unsuspend restores it.
-        data: { status: 'SUSPENDED', isAcceptingOrders: false, preSuspendStatus: k.status, preSuspendAccepting: k.isAcceptingOrders },
+        data: {
+          status: 'SUSPENDED', isAcceptingOrders: false, preSuspendStatus: k.status, preSuspendAccepting: k.isAcceptingOrders,
+          moderationReason: dto.reason.trim(), moderatedAt: new Date(),
+        },
       }),
       ...(k.account
         ? [
@@ -395,6 +405,8 @@ export class AdminKitchensService {
           ...this.restoredState(k, approved),
           preSuspendStatus: null,
           preSuspendAccepting: null,
+          moderationReason: null,
+          moderatedAt: null,
         },
       }),
       ...(k.account ? [this.prisma.kitchenAccount.update({ where: { id: k.account.id }, data: { status: accountStatus } })] : []),
@@ -422,6 +434,13 @@ export class AdminKitchensService {
     if (k.isVerified === isVerified) this.conflict(`Kitchen is already ${isVerified ? 'verified' : 'unverified'}.`);
     await this.prisma.kitchen.update({ where: { id }, data: { isVerified } });
     return this.summary(id);
+  }
+
+  /** Per-kitchen commission override. Only NEW orders pick it up (orders freeze their % at creation). */
+  async setCommission(id: string, percent: number | null) {
+    await this.load(id);
+    await this.prisma.kitchen.update({ where: { id }, data: { commissionPercentOverride: percent } });
+    return { ok: true, commissionPercentOverride: percent, effectivePercent: resolveCommissionPercent(percent) };
   }
 
   async setAccepting(id: string, isAcceptingOrders: boolean) {

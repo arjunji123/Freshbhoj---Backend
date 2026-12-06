@@ -19,7 +19,8 @@ export const TRACKING_STEPS: Array<{
 
 /** Legal forward transitions. Guards the status-update endpoint. */
 export const ALLOWED_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
-  [OrderStatus.PENDING_PAYMENT]: [OrderStatus.PLACED, OrderStatus.CANCELLED],
+  [OrderStatus.PENDING_PAYMENT]: [OrderStatus.PLACED, OrderStatus.SCHEDULED, OrderStatus.CANCELLED],
+  [OrderStatus.SCHEDULED]: [OrderStatus.PLACED, OrderStatus.CANCELLED],
   [OrderStatus.PLACED]: [OrderStatus.ACCEPTED, OrderStatus.CANCELLED],
   [OrderStatus.ACCEPTED]: [OrderStatus.PREPARING, OrderStatus.CANCELLED],
   [OrderStatus.PREPARING]: [OrderStatus.OUT_FOR_DELIVERY, OrderStatus.CANCELLED],
@@ -31,10 +32,21 @@ export const ALLOWED_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
 /** A customer can only pull the plug before the kitchen starts cooking. */
 export const CUSTOMER_CANCELLABLE: OrderStatus[] = [
   OrderStatus.PENDING_PAYMENT,
+  OrderStatus.SCHEDULED,
   OrderStatus.PLACED,
   OrderStatus.ACCEPTED,
 ];
 
+/** What the customer sees as 'in flight': the kitchen's active queue plus upcoming scheduled orders. */
+export const CUSTOMER_ACTIVE_STATUSES: OrderStatus[] = [
+  OrderStatus.SCHEDULED,
+  OrderStatus.PLACED,
+  OrderStatus.ACCEPTED,
+  OrderStatus.PREPARING,
+  OrderStatus.OUT_FOR_DELIVERY,
+];
+
+/** The kitchen's active queue. SCHEDULED orders are deliberately NOT in it until the promotion job releases them. */
 export const ACTIVE_STATUSES: OrderStatus[] = [
   OrderStatus.PLACED,
   OrderStatus.ACCEPTED,

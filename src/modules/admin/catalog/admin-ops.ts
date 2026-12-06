@@ -87,7 +87,7 @@ export class AdminAreasService {
   }
 }
 
-@AdminOnly('Operations · Service areas')
+@AdminOnly('Operations · Service areas', 'ops')
 @Controller('admin/ops/areas')
 export class AdminAreasController {
   constructor(private readonly svc: AdminAreasService) {}
@@ -180,7 +180,7 @@ export class AdminPartnersService {
   }
 }
 
-@AdminOnly('Operations · Delivery partners')
+@AdminOnly('Operations · Delivery partners', 'ops')
 @Controller('admin/ops/delivery-partners')
 export class AdminPartnersController {
   constructor(private readonly svc: AdminPartnersService) {}

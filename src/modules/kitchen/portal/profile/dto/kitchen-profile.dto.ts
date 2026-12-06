@@ -54,6 +54,12 @@ export class UpdateKitchenProfileDto {
   @IsString()
   coverImage?: string;
 
+  @ApiPropertyOptional({ example: '08AABCU9603R1ZX', nullable: true, description: 'Optional GSTIN, printed on invoices. Send null to clear.' })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
+  @Matches(/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, { message: 'Enter a valid 15-character GSTIN' })
+  gstin?: string | null;
+
   @ApiPropertyOptional({ example: '+919876500011', nullable: true, description: 'Send null to clear the contact phone' })
   @IsOptional() // skips validation for undefined AND null: null clears the field
   @Matches(/^\+91[6-9]\d{9}$/, { message: 'Enter a valid Indian number with +91' })

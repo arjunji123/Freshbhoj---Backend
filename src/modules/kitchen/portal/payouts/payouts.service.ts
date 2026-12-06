@@ -4,8 +4,8 @@ import { PrismaService } from '../../../../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { paginate, toSkip } from '../../../../common/dto/pagination.dto';
 
-/** Placeholder flat commission rate — no real rate-card/tiering exists yet. */
-export const PLATFORM_COMMISSION_PERCENT = 10;
+import { commissionBaseToNet, sumNetSql } from '../../../../common/utils/commission';
+export { commissionBaseToNet };
 
 /**
  * COMMISSION BASE (single source of truth - change the rule here only):
@@ -16,9 +16,6 @@ export const PLATFORM_COMMISSION_PERCENT = 10;
  * earning for an order is `base - floor-rounded commission` (see
  * `commissionBaseToNet`).
  */
-export function commissionBaseToNet(totalBaseRs: number): number {
-  return Math.floor(totalBaseRs * (1 - PLATFORM_COMMISSION_PERCENT / 100));
-}
 
 /** Caps how far back "Recent Transactions" reaches into each source before merging. */
 const TRANSACTION_SOURCE_CAP = 200;
@@ -116,7 +113,7 @@ export class PayoutsService {
       }),
       this.prisma.payout.findMany({
         where: { accountId },
-        select: { id: true, amount: true, status: true, requestedAt: true, paidAt: true },
+        select: { id: true, amount: true, status: true, requestedAt: true, paidAt: true, source: true, windowStart: true },
         orderBy: { requestedAt: 'desc' },
         take: TRANSACTION_SOURCE_CAP,
       }),
@@ -138,7 +135,7 @@ export class PayoutsService {
         amount: p.amount,
         sign: -1 as const,
         status: p.status as string,
-        label: 'Payout',
+        label: p.source === 'WEEKLY_BATCH' && p.windowStart ? `Weekly payout (week of ${p.windowStart.toISOString().slice(0, 10)})` : 'Payout',
         occurredAt: p.paidAt ?? p.requestedAt,
       })),
     ].sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime());
@@ -209,10 +206,11 @@ export class PayoutsService {
    * whole rupees (GST and delivery fee excluded - see PLATFORM_COMMISSION_PERCENT's doc).
    * availableForPayout = max(0, netEarnings − totalPaidOut − pendingRequests).
    */
-  private async computeEarnings(kitchenId: string, accountId: string, db: Prisma.TransactionClient | PrismaService = this.prisma) {
+  async computeEarnings(kitchenId: string, accountId: string, db: Prisma.TransactionClient | PrismaService = this.prisma) {
     const [deliveredRows, paidAgg, pendingAgg] = await Promise.all([
-      db.$queryRaw<{ base: bigint | number | null }[]>`
-        SELECT COALESCE(SUM(GREATEST("itemsTotal" - "discount", 0)), 0) AS base
+      db.$queryRaw<{ base: bigint | number | null; net: bigint | number | null; tips: bigint | number | null }[]>`
+        SELECT COALESCE(SUM(GREATEST("itemsTotal" - "discount", 0)), 0) AS base, ${sumNetSql('"orders"')} AS net,
+               COALESCE(SUM(CASE WHEN "paymentStatus" = 'REFUNDED' THEN 0 ELSE "tipAmount" END), 0) AS tips
         FROM "orders"
         WHERE "kitchenId" = ${kitchenId} AND "status" = 'DELIVERED'::"OrderStatus"`,
       db.payout.aggregate({
@@ -226,12 +224,14 @@ export class PayoutsService {
     ]);
 
     const commissionBase = Number(deliveredRows[0]?.base ?? 0);
-    const netEarnings = commissionBaseToNet(commissionBase);
+    // Per-order commission snapshot, plus customer tips: a tip is not part of the commission base, so it passes 100% to the kitchen.
+    const tips = Number(deliveredRows[0]?.tips ?? 0);
+    const netEarnings = Number(deliveredRows[0]?.net ?? 0) + tips;
     const totalPaidOut = paidAgg._sum.amount ?? 0;
     const pendingRequests = pendingAgg._sum.amount ?? 0;
     const availableForPayout = Math.max(0, netEarnings - totalPaidOut - pendingRequests);
 
-    return { netEarnings, totalPaidOut, pendingRequests, availableForPayout };
+    return { netEarnings, tips, totalPaidOut, pendingRequests, availableForPayout };
   }
 
   private async requireKitchen(accountId: string) {
@@ -282,6 +282,9 @@ export class PayoutsService {
       requestedAt: payout.requestedAt,
       processedAt: payout.processedAt,
       paidAt: payout.paidAt,
+      source: payout.source,
+      windowStart: payout.windowStart,
+      windowEnd: payout.windowEnd,
     };
   }
 }

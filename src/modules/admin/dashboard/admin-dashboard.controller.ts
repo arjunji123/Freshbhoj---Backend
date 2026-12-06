@@ -4,7 +4,7 @@ import { AdminOnly } from '../core/admin.decorators';
 import { AdminDashboardService } from './admin-dashboard.service';
 import { DashRangeQuery, TimeseriesQuery, TopQuery } from './dashboard.dto';
 
-@AdminOnly('Dashboard')
+@AdminOnly('Dashboard', 'dashboard')
 @Controller('admin/dashboard')
 export class AdminDashboardController {
   constructor(private readonly dash: AdminDashboardService) {}

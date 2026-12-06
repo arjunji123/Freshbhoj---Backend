@@ -2,6 +2,8 @@ import { BadRequestException, ConflictException, Injectable } from '@nestjs/comm
 import { usernameProblem } from '../../../../common/utils/username';
 import { ratingOrNull } from '../../../../common/utils/rating';
 import { Kitchen } from '@prisma/client';
+import { getSupportContact } from '../../../../common/utils/support-contact';
+import { timingProblem } from '../../../../common/utils/timing';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { SetAcceptingOrdersDto, UpdateKitchenProfileDto } from './dto/kitchen-profile.dto';
 
@@ -36,6 +38,13 @@ export class KitchenProfileService {
       if (taken) throw new ConflictException('That username is already taken');
     }
 
+    if (dto.opensAt !== undefined || dto.closesAt !== undefined) {
+      const opens = dto.opensAt ?? kitchen.opensAt;
+      const closes = dto.closesAt ?? kitchen.closesAt;
+      const problem = timingProblem(opens, closes, false);
+      if (problem) throw new BadRequestException(problem);
+    }
+
     let updated: Kitchen;
     try {
       updated = await this.prisma.kitchen.update({
@@ -48,6 +57,7 @@ export class KitchenProfileService {
         ...(dto.logoUrl !== undefined && { logoUrl: dto.logoUrl }),
         ...(dto.coverImage !== undefined && { coverImage: dto.coverImage }),
         ...(dto.contactPhone !== undefined && { contactPhone: dto.contactPhone }),
+        ...(dto.gstin !== undefined && { gstin: dto.gstin }),
         ...(dto.prepTimeMins !== undefined && { prepTimeMins: dto.prepTimeMins }),
         ...(dto.opensAt !== undefined && { opensAt: dto.opensAt }),
         ...(dto.closesAt !== undefined && { closesAt: dto.closesAt }),
@@ -127,10 +137,16 @@ export class KitchenProfileService {
       isAcceptingOrders: kitchen.isAcceptingOrders,
       contactPhone: kitchen.contactPhone,
       fssaiLicense: kitchen.fssaiLicense,
+      gstin: kitchen.gstin,
       hygieneScore: kitchen.hygieneScore,
       cuisines: cuisines.map((c) => c.slug),
       specialities: kitchen.specialities,
       capacity: kitchen.capacity,
+      // Why an admin paused/suspended this kitchen (null when it is live or no reason was recorded).
+      moderation:
+        kitchen.status === 'PAUSED' || kitchen.status === 'SUSPENDED'
+          ? { status: kitchen.status, reason: kitchen.moderationReason, at: kitchen.moderatedAt, support: getSupportContact() }
+          : null,
       createdAt: kitchen.createdAt,
     };
   }

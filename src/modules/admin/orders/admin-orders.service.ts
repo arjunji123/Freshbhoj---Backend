@@ -19,7 +19,7 @@ export const ORDER_SORT: Record<string, string> = {
 
 const LIST_SELECT = {
   id: true, orderNumber: true, status: true, paymentMethod: true, paymentStatus: true,
-  itemsTotal: true, deliveryFee: true, taxes: true, discount: true, totalAmount: true, couponCode: true,
+  itemsTotal: true, deliveryFee: true, taxes: true, discount: true, totalAmount: true, tipAmount: true, couponCode: true,
   slotType: true, scheduledFor: true, etaMinutes: true, placedAt: true, deliveredAt: true,
   cancelledAt: true, createdAt: true,
   user: { select: { id: true, fullName: true, phone: true } },
@@ -40,7 +40,9 @@ export function toOrderRow(o: ListRow) {
     type: o.slotType === 'SCHEDULED' ? 'scheduled' : 'instant',
     eta: {
       etaMinutes: o.etaMinutes,
-      expectedAt: new Date((o.placedAt ?? o.createdAt).getTime() + o.etaMinutes * 60_000),
+      expectedAt: o.slotType === 'SCHEDULED' && o.scheduledFor
+        ? o.scheduledFor
+        : new Date((o.placedAt ?? o.createdAt).getTime() + o.etaMinutes * 60_000),
     },
   };
 }
@@ -149,10 +151,11 @@ export class AdminOrdersService {
         messages: { orderBy: { createdAt: 'asc' } },
         deliveryPartner: true,
         reviews: { select: { id: true, rating: true, comment: true, isHidden: true, createdAt: true } },
+        supportTickets: { orderBy: { createdAt: 'desc' }, select: { id: true, status: true, issueType: true, reason: true, createdAt: true, resolvedAt: true } },
       },
     });
     if (!o) throw new NotFoundException('Order not found');
-    const [walletTxns, notes, refundRows] = await Promise.all([
+    const [walletTxns, notes, refundRows, owedRows] = await Promise.all([
       this.prisma.customerWalletTransaction.findMany({
         where: { referenceId: id }, orderBy: { createdAt: 'asc' },
       }),
@@ -164,7 +167,12 @@ export class AdminOrdersService {
         where: { action: 'order.refund.applied', entityType: 'Order', entityId: id },
         orderBy: { createdAt: 'asc' }, select: { metadata: true, createdAt: true },
       }),
+      this.prisma.adminAuditLog.findMany({
+        where: { action: 'order.refund.owed', entityType: 'Order', entityId: id },
+        orderBy: { createdAt: 'asc' }, select: { metadata: true, createdAt: true },
+      }),
     ]);
+    const owed = owedRows.reduce((s, r) => s + (Number((r.metadata as any)?.amount) || 0), 0);
     const refunded = walletTxns.filter((t) => t.type === 'CREDIT' && t.reason === 'REFUND').reduce((s, t) => s + t.amountRs, 0);
     const paidAmount = o.paymentStatus === 'PAID' || o.paymentStatus === 'REFUNDED' ? o.totalAmount : 0;
     const { user, items, events, messages, reviews, deliveryPartner, ...order } = o;
@@ -185,21 +193,27 @@ export class AdminOrdersService {
         coinsRedeemed: o.coinsRedeemed,
         gst: o.taxes,
         deliveryFee: o.deliveryFee,
+        tip: o.tipAmount,
         total: o.totalAmount,
       },
       address: o.addressSnapshot,
       timeline: events,
       payment: {
         method: o.paymentMethod, status: o.paymentStatus, ref: o.paymentRef,
-        paidAmount, refundedAmount: refunded, refundableAmount: Math.max(0, paidAmount - refunded),
+        paidAmount, refundedAmount: refunded, refundOwedAmount: owed, refundableAmount: Math.max(0, paidAmount - refunded - owed),
       },
       chat: messages,
       deliveryPartner,
       reviews,
       walletTransactions: walletTxns,
-      refunds: refundRows.map((r) => ({ ...(r.metadata as object), at: r.createdAt })),
+      refunds: [...refundRows, ...owedRows].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).map((r) => ({ ...(r.metadata as object), at: r.createdAt })),
       notes: notes.map((n) => ({ id: n.id, note: (n.metadata as any)?.note ?? n.summary, at: n.createdAt })),
     };
+  }
+
+  /** Manual trigger for the scheduled-order promotion job (same code as the cron endpoint; idempotent). */
+  promoteScheduled() {
+    return this.orders.promoteDueScheduledOrders();
   }
 
   async cancel(id: string, dto: AdminCancelOrderDto) {
@@ -233,14 +247,14 @@ export class AdminOrdersService {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`order-refund:${id}`}, 0))`;
       const order = await tx.order.findUnique({
         where: { id },
-        select: { id: true, userId: true, orderNumber: true, totalAmount: true, paymentStatus: true },
+        select: { id: true, userId: true, orderNumber: true, totalAmount: true, paymentStatus: true, paymentMethod: true },
       });
       if (!order) throw new NotFoundException('Order not found');
 
       if (dto.idempotencyKey) {
         const prior = await tx.adminAuditLog.findFirst({
           where: {
-            action: 'order.refund.applied', entityType: 'Order', entityId: id,
+            action: { in: ['order.refund.applied', 'order.refund.owed'] }, entityType: 'Order', entityId: id,
             metadata: { path: ['idempotencyKey'], equals: dto.idempotencyKey },
           },
         });
@@ -254,11 +268,30 @@ export class AdminOrdersService {
         where: { referenceId: id, type: 'CREDIT', reason: 'REFUND' },
         _sum: { amountRs: true },
       });
-      const alreadyRefunded = agg._sum.amountRs ?? 0;
+      const owedRows = await tx.adminAuditLog.findMany({
+        where: { action: 'order.refund.owed', entityType: 'Order', entityId: id }, select: { metadata: true },
+      });
+      const owedBefore = owedRows.reduce((s, r) => s + (Number((r.metadata as any)?.amount) || 0), 0);
+      const alreadyRefunded = (agg._sum.amountRs ?? 0) + owedBefore;
       const refundable = order.totalAmount - alreadyRefunded;
       if (refundable <= 0) throw new ConflictException('This order has already been fully refunded');
       if (dto.amount > refundable) {
         throw new ConflictException(`Refund exceeds the refundable amount (₹${refundable} left of ₹${order.totalAmount})`);
+      }
+      if (dto.to === 'MANUAL') {
+        const owedMeta = {
+          amount: dto.amount, reason: dto.reason, to: 'MANUAL', idempotencyKey: dto.idempotencyKey ?? null,
+          paymentMethod: order.paymentMethod, status: 'OWED', refundedTotal: alreadyRefunded + dto.amount,
+          remainingRefundable: refundable - dto.amount,
+        };
+        await tx.adminAuditLog.create({
+          data: {
+            action: 'order.refund.owed', entityType: 'Order', entityId: id,
+            summary: `Refund of ₹${dto.amount} owed to customer for order ${order.orderNumber} (${order.paymentMethod}) - pay manually`,
+            metadata: owedMeta as Prisma.InputJsonValue,
+          },
+        });
+        return { ...owedMeta, replay: false };
       }
       const { transaction } = await this.wallet.credit(order.userId, dto.amount, 'REFUND', {
         referenceId: id,

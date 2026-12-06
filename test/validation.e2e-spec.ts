@@ -49,6 +49,7 @@ describe('input validation + robustness sweep', () => {
     for (const r of routes()) {
       if (!['post', 'patch', 'put'].includes(r.method)) continue;
       if (/\/auth\/login$/.test(r.path)) continue; // rate-limit bookkeeping covered in admin spec
+      if (/\/admin\/auth\/logout-all$/.test(r.path)) continue; // would invalidate the shared admin token (covered in admin-rbac spec)
       for (const b of bodies) {
         const res = await api.call(r.method as any, fill(r.path, '00000000-0000-4000-8000-000000000000'), { token: tokenFor(r.path), body: b });
         if (res.status >= 500) bad.push(`${r.method.toUpperCase()} ${r.path} body=${JSON.stringify(b).slice(0, 40)} -> ${res.status} ${res.text.slice(0, 80)}`);

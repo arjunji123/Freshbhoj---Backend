@@ -8,12 +8,17 @@ import {
   ADMIN_TOKEN_TYP,
   MIN_ACCESS_CODE_LENGTH,
 } from '../admin.constants';
+import { ADMIN_ROLES, AdminRole } from './admin-permissions';
 
 export interface AdminTokenPayload {
   sub: 'admin';
-  role: 'OWNER';
+  role: AdminRole;
   typ: 'admin';
   aud: string;
+  /** Staff account id. Absent on the owner (and on tokens issued before staff accounts existed = OWNER). */
+  adminId?: string;
+  /** Token version (see AdminAccount.tokenVersion / owner key). Absent = 0. */
+  tv?: number;
   iat: number;
   exp: number;
 }
@@ -57,9 +62,9 @@ export class AdminTokenService {
     return timingSafeEqual(a, b);
   }
 
-  issue(): { token: string; expiresAt: string; expiresInSeconds: number } {
+  issue(who: { role: AdminRole; adminId?: string; tv?: number } = { role: 'OWNER' }): { token: string; expiresAt: string; expiresInSeconds: number } {
     const token = this.jwt.sign(
-      { sub: 'admin', role: 'OWNER', typ: ADMIN_TOKEN_TYP },
+      { sub: 'admin', role: who.role, typ: ADMIN_TOKEN_TYP, ...(who.adminId && { adminId: who.adminId }), tv: who.tv ?? 0 },
       {
         secret: this.secret(),
         algorithm: 'HS256',
@@ -86,7 +91,10 @@ export class AdminTokenService {
     } catch {
       throw new UnauthorizedException('Invalid or expired admin token');
     }
-    if (p.typ !== ADMIN_TOKEN_TYP || p.role !== 'OWNER' || p.sub !== 'admin') {
+    const roleOk = ADMIN_ROLES.includes(p.role);
+    // A non-owner token MUST name its staff account; an owner token must not.
+    const shapeOk = p.role === 'OWNER' ? !p.adminId : !!p.adminId;
+    if (p.typ !== ADMIN_TOKEN_TYP || p.sub !== 'admin' || !roleOk || !shapeOk) {
       throw new UnauthorizedException('Invalid or expired admin token');
     }
     return p;

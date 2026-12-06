@@ -41,6 +41,8 @@ export interface PriceBreakdown {
   coinDiscount: number;
   /** couponDiscount + coinDiscount, clamped to itemsTotal. */
   discount: number;
+  /** Optional tip: added to the total AFTER tax, never discounted, taxed or commissioned; passes fully to the kitchen. */
+  tipAmount: number;
   totalAmount: number;
   freeDeliveryApplied: boolean;
   /** Rupees still needed to unlock free delivery; 0 once unlocked. */
@@ -65,6 +67,7 @@ export function buildPriceBreakdown(
   itemsTotal: number,
   couponDiscount = 0,
   coinDiscount = 0,
+  tipAmount = 0,
 ): PriceBreakdown {
   const safeItems = Math.max(Math.round(itemsTotal), 0);
   const safeCoupon = Math.min(Math.max(Math.round(couponDiscount), 0), safeItems);
@@ -72,7 +75,8 @@ export function buildPriceBreakdown(
   const safeDiscount = safeCoupon + safeCoin;
   const deliveryFee = calculateDeliveryFee(safeItems);
   const taxes = calculateTaxes(safeItems - safeDiscount);
-  const totalAmount = safeItems - safeDiscount + deliveryFee + taxes;
+  const safeTip = Math.max(Math.round(tipAmount), 0);
+  const totalAmount = safeItems - safeDiscount + deliveryFee + taxes + safeTip;
 
   return {
     itemsTotal: safeItems,
@@ -81,6 +85,7 @@ export function buildPriceBreakdown(
     couponDiscount: safeCoupon,
     coinDiscount: safeCoin,
     discount: safeDiscount,
+    tipAmount: safeTip,
     totalAmount,
     freeDeliveryApplied: deliveryFee === 0,
     amountToFreeDelivery: Math.max(PRICING.FREE_DELIVERY_ABOVE - safeItems, 0),

@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
+import { timingProblem } from '../../../common/utils/timing';
 import { UploadService } from '../../../upload/upload.service';
 import { normalizeUsername, usernameProblem } from '../../../common/utils/username';
 import {
@@ -201,7 +202,7 @@ export class OnboardingService {
   async saveKitchenDetails(accountId: string, dto: KitchenDetailsDto) {
     const account = await this.prisma.kitchenAccount.findUniqueOrThrow({
       where: { id: accountId },
-      include: { kitchen: { select: { id: true } } },
+      include: { kitchen: { select: { id: true, opensAt: true, closesAt: true } } },
     });
 
     const cuisineIds = dto.cuisineSlugs?.length
@@ -221,6 +222,11 @@ export class OnboardingService {
       if (!check.available) throw new ConflictException(check.reason ?? 'Username unavailable');
     } else if (!account.kitchen) {
       throw new BadRequestException('Choose a username for your kitchen');
+    }
+
+    if (dto.opensAt || dto.closesAt) {
+      const problem = timingProblem(dto.opensAt ?? account.kitchen?.opensAt ?? '08:00', dto.closesAt ?? account.kitchen?.closesAt ?? '22:00', false);
+      if (problem) throw new BadRequestException(problem);
     }
 
     const data = {

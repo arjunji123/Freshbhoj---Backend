@@ -1,6 +1,7 @@
 import { Controller, Get, Query, Res } from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
-import { IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { ADMIN_ROLES } from '../core/admin-permissions';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { AdminOnly } from '../core/admin.decorators';
 import { AdminListQueryDto, ApiAdminList, buildOrderBy, csvResponse, dateRangeFilter, paginate } from '../common';
@@ -8,12 +9,15 @@ import { AdminListQueryDto, ApiAdminList, buildOrderBy, csvResponse, dateRangeFi
 export class AuditLogQueryDto extends AdminListQueryDto {
   @IsOptional() @IsString() @MaxLength(120) action?: string;
   @IsOptional() @IsString() @MaxLength(60) entityType?: string;
+  /** Actor: staff account id, or the literal `owner`. */
+  @IsOptional() @IsString() @MaxLength(60) actor?: string;
+  @IsOptional() @IsIn([...ADMIN_ROLES]) actorRole?: string;
 }
 
 const SORT = ['createdAt', 'action'];
 const CSV_MAX_ROWS = 10000;
 
-@AdminOnly('Audit Log')
+@AdminOnly('Audit Log', 'audit')
 @Controller('admin/audit-log')
 export class AdminAuditController {
   constructor(private readonly prisma: PrismaService) {}
@@ -26,12 +30,15 @@ export class AdminAuditController {
     const where: any = {
       ...(q.action && { action: { startsWith: q.action } }),
       ...(q.entityType && { entityType: q.entityType }),
+      ...(q.actor && (q.actor === 'owner' ? { actorRole: 'OWNER' } : { actorId: q.actor })),
+      ...(q.actorRole && { actorRole: q.actorRole }),
       ...(range && { createdAt: range }),
       ...(q.q && {
         OR: [
           { summary: { contains: q.q, mode: 'insensitive' } },
           { action: { contains: q.q, mode: 'insensitive' } },
           { entityId: q.q },
+          { actorName: { contains: q.q, mode: 'insensitive' } },
         ],
       }),
     };
@@ -43,6 +50,8 @@ export class AdminAuditController {
         { header: 'Entity type', value: (r: any) => r.entityType ?? '' },
         { header: 'Entity id', value: (r: any) => r.entityId ?? '' },
         { header: 'Summary', value: (r: any) => r.summary },
+        { header: 'Actor', value: (r: any) => r.actorName ?? '' },
+        { header: 'Actor role', value: (r: any) => r.actorRole ?? '' },
         { header: 'IP', value: (r: any) => r.ip ?? '' },
       ], rows);
     }

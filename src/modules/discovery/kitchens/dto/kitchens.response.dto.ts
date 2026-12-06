@@ -72,6 +72,9 @@ export class KitchenCardDto {
   @ApiProperty({ example: true })
   isOpenNow: boolean;
 
+  @ApiPropertyOptional({ nullable: true, description: 'Set while the kitchen is on a scheduled closure: { until: "YYYY-MM-DD" (last closed day, IST), message }' })
+  closure?: { until: string; message: string | null } | null;
+
   @ApiPropertyOptional({ type: SignatureDishDto, nullable: true })
   signatureDish: SignatureDishDto | null;
 }

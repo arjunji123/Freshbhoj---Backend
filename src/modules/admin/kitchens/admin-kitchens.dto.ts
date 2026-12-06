@@ -1,6 +1,6 @@
 import { Type } from 'class-transformer';
 import {
-  IsBoolean, IsEmail, IsEnum, IsIn, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength, IsInt,
+  IsBoolean, IsEmail, IsEnum, IsIn, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength, IsInt, ValidateIf,
 } from 'class-validator';
 import { DocumentStatus, KitchenAccountStatus, KitchenStatus, KitchenType } from '@prisma/client';
 import { AdminListQueryDto } from '../common';
@@ -93,4 +93,10 @@ export class ReviewDocumentDto {
 export class DeleteKitchenQuery {
   @IsString() @IsOptional() confirm?: string;
   @IsOptional() @QueryBool() @IsBoolean() deleteAccount?: boolean;
+}
+
+export class SetCommissionDto {
+  /** 0-50 with at most 2 decimals; `null` clears the override (kitchen follows the platform-wide commission). */
+  @ValidateIf((_, v) => v !== null) @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(50)
+  percent: number | null;
 }

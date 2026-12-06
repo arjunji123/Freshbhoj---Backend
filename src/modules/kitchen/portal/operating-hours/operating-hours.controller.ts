@@ -1,8 +1,8 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseEnumPipe, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseEnumPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { DayOfWeek, KitchenAccount } from '@prisma/client';
 import { OperatingHoursService } from './operating-hours.service';
-import { UpdateDayHoursDto, UpsertHolidayDto } from './dto/operating-hours.dto';
+import { CreateClosureDto, RemoveClosureQuery, UpdateDayHoursDto, UpsertHolidayDto } from './dto/operating-hours.dto';
 import { HolidayOverrideDto, OperatingHoursDayDto, WeeklyScheduleDto } from './dto/operating-hours.response.dto';
 import { KitchenAuthGuard } from '../../../identity/kitchen-auth/guards/kitchen-auth.guard';
 import { CurrentKitchenAccount } from '../../../identity/kitchen-auth/decorators/current-kitchen.decorator';
@@ -49,6 +49,22 @@ export class OperatingHoursController {
   @ApiEnvelope(HolidayOverrideDto)
   async upsertHoliday(@CurrentKitchenAccount() account: KitchenAccount, @Body() dto: UpsertHolidayDto) {
     return { message: 'Holiday override saved', data: await this.operatingHoursService.upsertHoliday(account.id, dto) };
+  }
+
+  @Post('closures')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Schedule a closure (e.g. Diwali 12-14 Nov) with an optional customer-facing message',
+    description: 'Closes the kitchen for every day in the range (IST), skips scheduled subscription deliveries in it, and shows customers "Closed until <date>". Max 60 days ahead.',
+  })
+  async createClosure(@CurrentKitchenAccount() account: KitchenAccount, @Body() dto: CreateClosureDto) {
+    return { message: 'Closure scheduled', data: await this.operatingHoursService.createClosure(account.id, dto) };
+  }
+
+  @Delete('closures')
+  @ApiOperation({ summary: 'Cancel a scheduled closure range; deliveries it skipped are restored' })
+  async removeClosure(@CurrentKitchenAccount() account: KitchenAccount, @Query() q: RemoveClosureQuery) {
+    return { message: 'Closure removed', data: await this.operatingHoursService.removeClosure(account.id, q.from, q.to) };
   }
 
   @Delete('holidays/:date')

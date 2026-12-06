@@ -1,11 +1,12 @@
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
-import { AdminOnly, AuditAction } from '../core/admin.decorators';
+import { AdminOnly, AdminPerm, AuditAction } from '../core/admin.decorators';
 import { ApiAdminList, csvResponse } from '../common';
 import { AdminUsersService } from './admin-users.service';
+import { ListUserLedgerQuery } from '../ledger/admin-ledger.dto';
 import { BanUserDto, CoinsAdjustDto, DeleteUserQuery, ListUsersQuery, UpdateUserDto, USER_SORT, WalletAdjustDto } from './admin-users.dto';
 
-@AdminOnly('Users')
+@AdminOnly('Users', 'users')
 @Controller('admin/users')
 export class AdminUsersController {
   constructor(private readonly service: AdminUsersService) {}
@@ -40,6 +41,20 @@ export class AdminUsersController {
     return this.service.detail(id);
   }
 
+  @Get(':id/wallet-transactions')
+  @ApiOperation({ summary: 'Paged wallet ledger of one customer (filters: type, reason, q, from/to)' })
+  @ApiAdminList({ sort: ['createdAt'] })
+  walletTransactions(@Param('id', ParseUUIDPipe) id: string, @Query() q: ListUserLedgerQuery) {
+    return this.service.walletTransactions(id, q);
+  }
+
+  @Get(':id/coin-transactions')
+  @ApiOperation({ summary: 'Paged FreshBhoj Coins ledger of one customer (filters: type, reason, q, from/to)' })
+  @ApiAdminList({ sort: ['createdAt'] })
+  coinTransactions(@Param('id', ParseUUIDPipe) id: string, @Query() q: ListUserLedgerQuery) {
+    return this.service.coinTransactions(id, q);
+  }
+
   @Patch(':id') @AuditAction('user.update', 'User')
   update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateUserDto) {
     return this.service.update(id, dto);
@@ -55,13 +70,13 @@ export class AdminUsersController {
     return this.service.unban(id);
   }
 
-  @Post(':id/wallet-adjust') @AuditAction('user.wallet-adjust', 'User')
-  @ApiOperation({ summary: 'Atomic wallet credit/debit with a ledger row ("Admin adjustment: <reason>")' })
+  @Post(':id/wallet-adjust') @AdminPerm('users:money') @AuditAction('user.wallet-adjust', 'User')
+  @ApiOperation({ summary: 'Atomic wallet credit/debit; ledger row reason ADMIN_ADJUSTMENT with the reason text as an internal note' })
   walletAdjust(@Param('id', ParseUUIDPipe) id: string, @Body() dto: WalletAdjustDto) {
     return this.service.walletAdjust(id, dto);
   }
 
-  @Post(':id/coins-adjust') @AuditAction('user.coins-adjust', 'User')
+  @Post(':id/coins-adjust') @AdminPerm('users:money') @AuditAction('user.coins-adjust', 'User')
   @ApiOperation({ summary: 'Grant (positive) or deduct (negative) FreshBhoj Coins atomically' })
   coinsAdjust(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CoinsAdjustDto) {
     return this.service.coinsAdjust(id, dto);

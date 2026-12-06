@@ -1,6 +1,6 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsInt, IsOptional, Min } from 'class-validator';
+import { IsInt, IsOptional, IsUUID, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { CouponsService } from './coupons.service';
@@ -15,6 +15,11 @@ class CouponListQueryDto {
   @IsInt()
   @Min(0)
   itemsTotal?: number;
+
+  @ApiPropertyOptional({ description: 'Kitchen of the current cart, to include that kitchen\'s own offers' })
+  @IsOptional()
+  @IsUUID()
+  kitchenId?: string;
 }
 
 @ApiTags('Platform · Coupons')
@@ -32,7 +37,7 @@ export class CouponsController {
   async list(@Query() query: CouponListQueryDto) {
     return {
       message: 'Coupons fetched',
-      data: await this.couponsService.listAvailable(query.itemsTotal ?? 0),
+      data: await this.couponsService.listAvailable(query.itemsTotal ?? 0, query.kitchenId),
     };
   }
 }

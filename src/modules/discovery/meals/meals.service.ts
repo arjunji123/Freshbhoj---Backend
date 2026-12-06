@@ -12,6 +12,7 @@ import {
   MEAL_DETAIL_SELECT,
   NEARBY_KITCHEN_SELECT,
   toMealCard,
+  applyMealClosures,
   toMealDetail,
 } from './meals.selectors';
 
@@ -57,7 +58,7 @@ export class MealsService {
         }),
         this.getFavouriteIds(userId),
       ]);
-      const open = allRows.map((row) => toMealCard(row, favouriteIds)).filter((m) => m.isOrderable);
+      const open = (await applyMealClosures(this.prisma, allRows.map((row) => toMealCard(row, favouriteIds)))).filter((m) => m.isOrderable);
       const start = toSkip(page, limit);
       return paginate(open.slice(start, start + limit), page, limit, open.length);
     }
@@ -74,12 +75,7 @@ export class MealsService {
       this.getFavouriteIds(userId),
     ]);
 
-    return paginate(
-      rows.map((row) => toMealCard(row, favouriteIds)),
-      page,
-      limit,
-      total,
-    );
+    return paginate(await applyMealClosures(this.prisma, rows.map((row) => toMealCard(row, favouriteIds))), page, limit, total);
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -246,7 +242,8 @@ export class MealsService {
     if (!meal) throw new NotFoundException('Meal not found');
 
     const favouriteIds = await this.getFavouriteIds(userId);
-    return toMealDetail(meal, favouriteIds.has(meal.id));
+    const [detail] = await applyMealClosures(this.prisma, [toMealDetail(meal, favouriteIds.has(meal.id))]);
+    return detail;
   }
 
   /** "You may also like" — same kitchen first, then same category elsewhere. */

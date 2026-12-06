@@ -1,7 +1,8 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { OrderStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
-import { PayoutsService, PLATFORM_COMMISSION_PERCENT, commissionBaseToNet } from '../../kitchen/portal/payouts/payouts.service';
+import { PayoutsService } from '../../kitchen/portal/payouts/payouts.service';
+import { getPlatformCommissionPercent, sumNetSql } from '../../../common/utils/commission';
 import { CustomerWalletService } from '../../customer/wallet/wallet.service';
 import { AdminAuditService } from '../audit/admin-audit.service';
 import { addDaysYmd, AdminBadRequest, buildOrderBy, dateRangeFilter, istDayStart, istTodayYmd, paginate } from '../common';
@@ -189,8 +190,8 @@ export class AdminPaymentsService {
         where: delivered, _count: { _all: true },
         _sum: { totalAmount: true, discount: true, taxes: true, deliveryFee: true, itemsTotal: true },
       }),
-      this.prisma.$queryRaw<{ base: bigint | null }[]>`
-        SELECT COALESCE(SUM(GREATEST("itemsTotal" - "discount", 0)), 0) AS base FROM "orders"
+      this.prisma.$queryRaw<{ base: bigint | null; net: bigint | null }[]>`
+        SELECT COALESCE(SUM(GREATEST("itemsTotal" - "discount", 0)), 0) AS base, ${sumNetSql('"orders"')} AS net FROM "orders"
         WHERE "status" = 'DELIVERED'::"OrderStatus" AND "deliveredAt" >= ${r.gte} AND "deliveredAt" < ${r.lt}`,
       this.prisma.order.groupBy({
         by: ['paymentMethod'],
@@ -214,10 +215,10 @@ export class AdminPaymentsService {
       this.prisma.walletTransaction.aggregate({ where: { type: 'DEBIT', reason: 'AD_BOOST', createdAt: range }, _sum: { amountRs: true } }),
       this.prisma.walletTransaction.aggregate({ where: { type: 'CREDIT', reason: 'AD_REFUND', createdAt: range }, _sum: { amountRs: true } }),
       this.prisma.walletTransaction.aggregate({ where: { type: 'DEBIT', reason: 'PREMIUM_PLAN', createdAt: range }, _count: { _all: true }, _sum: { amountRs: true } }),
-      this.prisma.$queryRaw<{ d: string; orders: number; revenue: number; base: bigint }[]>`
+      this.prisma.$queryRaw<{ d: string; orders: number; revenue: number; base: bigint; net: bigint }[]>`
         SELECT to_char((("deliveredAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS d,
                COUNT(*)::int AS orders, COALESCE(SUM("totalAmount"), 0)::int AS revenue,
-               COALESCE(SUM(GREATEST("itemsTotal" - "discount", 0)), 0) AS base
+               COALESCE(SUM(GREATEST("itemsTotal" - "discount", 0)), 0) AS base, ${sumNetSql('"orders"')} AS net
         FROM "orders"
         WHERE "status" = 'DELIVERED'::"OrderStatus" AND "deliveredAt" >= ${r.gte} AND "deliveredAt" < ${r.lt}
         GROUP BY 1 ORDER BY 1`,
@@ -225,20 +226,21 @@ export class AdminPaymentsService {
     ]);
 
     const base = Number(baseRow[0]?.base ?? 0);
-    const commission = base - commissionBaseToNet(base);
+    const net = Number(baseRow[0]?.net ?? 0);
+    const commission = base - net;
     const byDay = new Map(series.map((s) => [s.d, s]));
     const timeseries: { date: string; orders: number; revenue: number; commission: number }[] = [];
     for (let i = 0; i < r.days; i++) {
       const d = addDaysYmd(r.fromY, i);
       const s = byDay.get(d);
       const b = Number(s?.base ?? 0);
-      timeseries.push({ date: d, orders: s?.orders ?? 0, revenue: s?.revenue ?? 0, commission: b - commissionBaseToNet(b) });
+      timeseries.push({ date: d, orders: s?.orders ?? 0, revenue: s?.revenue ?? 0, commission: b - Number(s?.net ?? 0) });
     }
     const adGross = adBoost._sum.amountRs ?? 0;
     const adBack = adRefund._sum.amountRs ?? 0;
     return {
       range: { from: r.fromY, to: r.toY },
-      commissionPercent: PLATFORM_COMMISSION_PERCENT,
+      commissionPercent: getPlatformCommissionPercent(),
       gmv: deliveredAgg._sum.totalAmount ?? 0,
       deliveredOrders: deliveredAgg._count._all,
       itemsSubtotal: deliveredAgg._sum.itemsTotal ?? 0,
@@ -247,7 +249,7 @@ export class AdminPaymentsService {
       deliveryFees: deliveredAgg._sum.deliveryFee ?? 0,
       commissionBase: base,
       commissionEarned: commission,
-      kitchenNetEarnings: commissionBaseToNet(base),
+      kitchenNetEarnings: net,
       grossOrderValueByPaymentMethod: gross.map((g) => ({
         paymentMethod: g.paymentMethod, orders: g._count._all, value: g._sum.totalAmount ?? 0,
       })),
@@ -275,18 +277,19 @@ export class AdminPaymentsService {
 
   /** COD cash is collected by the kitchen/rider; there is no settlement ledger, so "settled" is not derivable. */
   private async codSummary(range: { gte: Date; lt: Date }) {
-    const rows = await this.prisma.$queryRaw<{ orders: number; collected: number; base: bigint }[]>`
+    const rows = await this.prisma.$queryRaw<{ orders: number; collected: number; base: bigint; net: bigint }[]>`
       SELECT COUNT(*)::int AS orders, COALESCE(SUM("totalAmount"),0)::int AS collected,
-             COALESCE(SUM(GREATEST("itemsTotal" - "discount", 0)),0) AS base
+             COALESCE(SUM(GREATEST("itemsTotal" - "discount", 0)),0) AS base, ${sumNetSql('"orders"')} AS net
       FROM "orders"
       WHERE "status" = 'DELIVERED'::"OrderStatus" AND "paymentMethod" = 'COD'::"PaymentMethod"
         AND "deliveredAt" >= ${range.gte} AND "deliveredAt" < ${range.lt}`;
     const base = Number(rows[0]?.base ?? 0);
+    const net = Number(rows[0]?.net ?? 0);
     return {
       orders: rows[0]?.orders ?? 0,
       collected: rows[0]?.collected ?? 0,
-      commissionDue: base - commissionBaseToNet(base),
-      kitchenNet: commissionBaseToNet(base),
+      commissionDue: base - net,
+      kitchenNet: net,
       settled: null as number | null,
       note: 'COD cash is collected on delivery; no COD settlement ledger exists, so settled amount is not derivable.',
     };
@@ -297,9 +300,9 @@ export class AdminPaymentsService {
     const range = { gte: r.gte, lt: r.lt };
     const [totals, byKitchen] = await Promise.all([
       this.codSummary(range),
-      this.prisma.$queryRaw<{ kitchenId: string; name: string; orders: number; collected: number; base: bigint }[]>`
+      this.prisma.$queryRaw<{ kitchenId: string; name: string; orders: number; collected: number; base: bigint; net: bigint }[]>`
         SELECT o."kitchenId", k."name", COUNT(*)::int AS orders, COALESCE(SUM(o."totalAmount"),0)::int AS collected,
-               COALESCE(SUM(GREATEST(o."itemsTotal" - o."discount", 0)),0) AS base
+               COALESCE(SUM(GREATEST(o."itemsTotal" - o."discount", 0)),0) AS base, ${sumNetSql('o')} AS net
         FROM "orders" o JOIN "kitchens" k ON k."id" = o."kitchenId"
         WHERE o."status" = 'DELIVERED'::"OrderStatus" AND o."paymentMethod" = 'COD'::"PaymentMethod"
           AND o."deliveredAt" >= ${range.gte} AND o."deliveredAt" < ${range.lt}
@@ -310,7 +313,7 @@ export class AdminPaymentsService {
       ...totals,
       byKitchen: byKitchen.map((k) => ({
         kitchenId: k.kitchenId, name: k.name, orders: k.orders, collected: k.collected,
-        commissionDue: Number(k.base) - commissionBaseToNet(Number(k.base)), kitchenNet: commissionBaseToNet(Number(k.base)),
+        commissionDue: Number(k.base) - Number(k.net), kitchenNet: Number(k.net),
       })),
     };
   }
@@ -337,6 +340,7 @@ export class AdminPaymentsService {
   private static readonly PAYOUT_SELECT = {
     id: true, amount: true, status: true, transferRef: true, failureReason: true,
     requestedAt: true, processedAt: true, paidAt: true,
+    source: true, windowStart: true, windowEnd: true, batchOrderCount: true, batchGrossAmount: true, batchCommission: true, batchRefunds: true,
     account: { select: { id: true, phone: true, ownerName: true, kitchen: { select: { id: true, name: true } } } },
   } satisfies Prisma.PayoutSelect;
 
@@ -376,8 +380,8 @@ export class AdminPaymentsService {
             orderBy: { deliveredAt: 'desc' }, take: 100,
             select: { id: true, orderNumber: true, itemsTotal: true, discount: true, taxes: true, deliveryFee: true, totalAmount: true, paymentMethod: true, deliveredAt: true },
           }),
-          this.prisma.$queryRaw<{ base: bigint | null; orders: number }[]>`
-            SELECT COALESCE(SUM(GREATEST("itemsTotal" - "discount", 0)), 0) AS base, COUNT(*)::int AS orders FROM "orders"
+          this.prisma.$queryRaw<{ base: bigint | null; net: bigint | null; orders: number }[]>`
+            SELECT COALESCE(SUM(GREATEST("itemsTotal" - "discount", 0)), 0) AS base, ${sumNetSql('"orders"')} AS net, COUNT(*)::int AS orders FROM "orders"
             WHERE "kitchenId" = ${kitchenId} AND "status" = 'DELIVERED'::"OrderStatus" AND "deliveredAt" <= ${cutoff}`,
           this.prisma.payout.findMany({
             where: { accountId: p.accountId, id: { not: id } }, orderBy: { requestedAt: 'desc' }, take: 20,
@@ -392,7 +396,7 @@ export class AdminPaymentsService {
       bankAccount: p.bankAccountSnapshot,
       earningsAtRequest: {
         deliveredOrders: baseRow[0]?.orders ?? 0, commissionBase: base,
-        netEarnings: commissionBaseToNet(base), commissionPercent: PLATFORM_COMMISSION_PERCENT,
+        netEarnings: Number(baseRow[0]?.net ?? 0), commissionPercent: getPlatformCommissionPercent(),
       },
       orders: {
         note: 'Payouts are not linked to individual orders: these are the kitchen\'s most recent delivered orders up to the request time (max 100).',

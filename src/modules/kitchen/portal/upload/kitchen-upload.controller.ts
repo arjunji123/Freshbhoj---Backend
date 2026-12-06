@@ -2,6 +2,8 @@ import {
   BadRequestException,
   Body,
   Controller,
+  HttpCode,
+  HttpStatus,
   Post,
   UploadedFile,
   UseGuards,
@@ -12,6 +14,8 @@ import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags, ApiBody } from '@nes
 import { KitchenAccount } from '@prisma/client';
 import * as path from 'path';
 import { UploadService } from '../../../../upload/upload.service';
+import { DirectUploadService } from '../../../../upload/direct-upload.service';
+import { KitchenConfirmUploadDto, KitchenSignUploadDto } from '../../../../upload/dto/direct-upload.dto';
 import { KitchenAuthGuard } from '../../../identity/kitchen-auth/guards/kitchen-auth.guard';
 import { CurrentKitchenAccount } from '../../../identity/kitchen-auth/decorators/current-kitchen.decorator';
 import { KitchenScope } from '../../../../common/decorators/kitchen-scope.decorator';
@@ -33,7 +37,28 @@ const ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif', 
 @KitchenScope()
 @Controller('partner/upload')
 export class KitchenUploadController {
-  constructor(private readonly uploadService: UploadService) {}
+  constructor(
+    private readonly uploadService: UploadService,
+    private readonly direct: DirectUploadService,
+  ) {}
+
+  @Post('sign')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Sign a direct-to-Cloudinary upload (large videos, no 4.5MB body cap)',
+    description: "Returns {mode:'direct', uploadUrl, params, signature, ...} or {mode:'server'} when storage is not Cloudinary (use the multipart endpoint then).",
+  })
+  async sign(@CurrentKitchenAccount() account: KitchenAccount, @Body() dto: KitchenSignUploadDto) {
+    return { message: 'Upload signed', data: await this.direct.sign({ type: 'KITCHEN', id: account.id }, dto) };
+  }
+
+  @Post('confirm')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Verify a direct upload and get the URL to pass to the save endpoints' })
+  @ApiEnvelopeError(400, 'Asset missing, wrong type/size, or content does not match')
+  async confirm(@CurrentKitchenAccount() account: KitchenAccount, @Body() dto: KitchenConfirmUploadDto) {
+    return { message: 'Upload verified', data: await this.direct.confirm({ type: 'KITCHEN', id: account.id }, dto) };
+  }
 
   @Post()
   @ApiOperation({

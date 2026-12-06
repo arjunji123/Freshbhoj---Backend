@@ -295,6 +295,7 @@ export class ReviewsService {
     return {
       user: { select: { id: true, fullName: true, profileImage: true } },
       meal: { select: { id: true, name: true } },
+      kitchen: { select: { name: true } },
     } satisfies Prisma.ReviewInclude;
   }
 
@@ -311,6 +312,10 @@ export class ReviewsService {
       isHelpful: helpfulSet?.has(review.id) ?? false,
       createdAt: review.createdAt,
       meal: review.meal,
+      // The kitchen's public reply, if any (hidden reviews never reach this mapper).
+      reply: review.replyText
+        ? { text: review.replyText, at: review.replyAt, updatedAt: review.replyUpdatedAt, kitchenName: review.kitchen?.name ?? null }
+        : null,
       author: {
         id: review.user?.id,
         name,

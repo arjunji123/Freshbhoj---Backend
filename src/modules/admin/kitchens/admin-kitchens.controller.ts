@@ -1,14 +1,14 @@
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
 import { ApiOperation } from '@nestjs/swagger';
-import { AdminOnly, AuditAction } from '../core/admin.decorators';
+import { AdminOnly, AdminPerm, AuditAction } from '../core/admin.decorators';
 import { ApiAdminList, csvResponse } from '../common';
 import { AdminKitchensService } from './admin-kitchens.service';
 import {
   DeactivateKitchenDto, DeleteKitchenQuery, KITCHEN_SORT, ListKitchensQuery, RejectKitchenDto, ReviewDocumentDto,
-  SetAcceptingDto, SetVerifiedDto, SuspendKitchenDto, UpdateKitchenDto, UpdateOwnerDto,
+  SetAcceptingDto, SetCommissionDto, SetVerifiedDto, SuspendKitchenDto, UpdateKitchenDto, UpdateOwnerDto,
 } from './admin-kitchens.dto';
 
-@AdminOnly('Kitchens')
+@AdminOnly('Kitchens', 'kitchens')
 @Controller('admin/kitchens')
 export class AdminKitchensController {
   constructor(private readonly service: AdminKitchensService) {}
@@ -94,6 +94,11 @@ export class AdminKitchensController {
   @Patch(':id/verified') @AuditAction('kitchen.verified', 'Kitchen')
   setVerified(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SetVerifiedDto) {
     return this.service.setVerified(id, dto.isVerified);
+  }
+
+  @Patch(':id/commission') @AdminPerm('config:write') @AuditAction('kitchen.commission', 'Kitchen')
+  setCommission(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SetCommissionDto) {
+    return this.service.setCommission(id, dto.percent);
   }
 
   @Patch(':id/accepting') @AuditAction('kitchen.accepting', 'Kitchen')

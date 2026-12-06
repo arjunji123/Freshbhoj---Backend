@@ -4,6 +4,7 @@ import { Observable, throwError } from 'rxjs';
 import { catchError, mergeMap } from 'rxjs/operators';
 import { resolveClientIp } from '../../../common/decorators/client-ip.decorator';
 import { AUDIT_ACTION_KEY } from '../admin.constants';
+import { adminActorStore } from '../core/admin-actor';
 import { AdminAuditService, redact } from './admin-audit.service';
 
 /** Records every non-GET admin request (applied by @AdminOnly()). */
@@ -15,6 +16,16 @@ export class AdminAuditInterceptor implements NestInterceptor {
   ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
+    const req0 = context.switchToHttp().getRequest();
+    // Make the signed-in admin visible to AdminAuditService.log() anywhere below the handler (services included).
+    if (req0.admin) {
+      const actor = { id: req0.admin.adminId, name: req0.admin.name, role: req0.admin.role };
+      return adminActorStore.run({ actor }, () => this.handle(context, next));
+    }
+    return this.handle(context, next);
+  }
+
+  private handle(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     const http = context.switchToHttp();
     const req = http.getRequest();
     const res = http.getResponse();
@@ -43,6 +54,7 @@ export class AdminAuditInterceptor implements NestInterceptor {
           body: redact(req.body),
         },
         ip: resolveClientIp(req),
+        actor: req.admin ? { id: req.admin.adminId, name: req.admin.name, role: req.admin.role } : undefined,
       });
 
     return next.handle().pipe(

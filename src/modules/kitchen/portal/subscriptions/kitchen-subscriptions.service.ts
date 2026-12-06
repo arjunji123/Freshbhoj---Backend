@@ -19,7 +19,10 @@ import { CustomerWalletService } from '../../../customer/wallet/wallet.service';
 import { ReferralService } from '../../../platform/referral/referral.service';
 import { AddressesService } from '../../../customer/addresses/addresses.service';
 import { getIstCalendarDate, getIstDayOfWeek } from '../../../../common/utils/kitchen';
+import { formatCalendarDay, holidayDbDate, holidayRowCalendarDay } from '../../../../common/utils/closures';
+import { CLOSURE_SKIP_PREFIX } from '../operating-hours/operating-hours.service';
 import { paginate, toSkip } from '../../../../common/dto/pagination.dto';
+import { PushService } from '../../../platform/push/push.service';
 import { CreateSubscriptionDto } from '../../../customer/subscriptions/dto/customer-subscriptions.dto';
 
 const DAY_MS = 86_400_000;
@@ -62,6 +65,7 @@ export class KitchenSubscriptionsService {
     private readonly customerWalletService: CustomerWalletService,
     private readonly referralService: ReferralService,
     private readonly addressesService: AddressesService,
+    private readonly push: PushService,
   ) {}
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -128,6 +132,7 @@ export class KitchenSubscriptionsService {
     });
     await this.backfillDeliveries(updated);
     await this.backfillBilling(updated);
+    this.pushSubscription(updated.userId, kitchen.id, 'Subscription approved', `{kitchen} approved your ${updated.planName} plan.`, id);
     return this.toDetailDto(updated);
   }
 
@@ -151,6 +156,7 @@ export class KitchenSubscriptionsService {
       where: { id },
       include: { user: { select: { id: true, fullName: true, phone: true, profileImage: true } } },
     });
+    this.pushSubscription(updated.userId, kitchen.id, 'Subscription request declined', reason || `{kitchen} could not take your ${updated.planName} request.`, id);
     return this.toDetailDto(updated);
   }
 
@@ -165,7 +171,25 @@ export class KitchenSubscriptionsService {
       where: { id },
       include: { user: { select: { id: true, fullName: true, phone: true, profileImage: true } } },
     });
+    this.pushSubscription(updated.userId, kitchen.id, 'Subscription paused', `Your ${updated.planName} plan with {kitchen} is on hold.`, id);
     return this.toDetailDto(updated);
+  }
+
+  /** Fire-and-forget push to the customer about their subscription (respects their order-update preference). */
+  private pushSubscription(userId: string, kitchenId: string, title: string, body: string, subscriptionId: string) {
+    void this.prisma.kitchen
+      .findUnique({ where: { id: kitchenId }, select: { name: true } })
+      .then((k) => this.sendSubscriptionPush(userId, title, body.replace('{kitchen}', k?.name ?? 'Your kitchen'), subscriptionId))
+      .catch(() => this.sendSubscriptionPush(userId, title, body.replace('{kitchen}', 'Your kitchen'), subscriptionId));
+  }
+
+  private sendSubscriptionPush(userId: string, title: string, body: string, subscriptionId: string) {
+    this.push.notifyUser(userId, 'SUBSCRIPTION', {
+      title,
+      body: body.length > 160 ? `${body.slice(0, 157)}...` : body,
+      deepLink: `/subscriptions/${subscriptionId}`,
+      data: { type: 'SUBSCRIPTION', subscriptionId },
+    });
   }
 
   async resume(accountId: string, id: string) {
@@ -539,7 +563,19 @@ export class KitchenSubscriptionsService {
       rows.push({ subscriptionId: sub.id, date: new Date(today.getTime() + i * DAY_MS) });
     }
     if (!rows.length) return;
-    await this.prisma.subscriptionDelivery.createMany({ data: rows, skipDuplicates: true });
+    // Days the kitchen has scheduled a closure for are created already SKIPPED (same as a kitchen-initiated skip).
+    const closed = await this.prisma.kitchenHolidayOverride.findMany({
+      where: { kitchenId: sub.kitchenId, isClosed: true, date: { gte: holidayDbDate(today), lte: holidayDbDate(new Date(today.getTime() + DELIVERY_WINDOW_DAYS * DAY_MS)) } },
+      select: { date: true, note: true },
+    });
+    const closedByDay = new Map(closed.map((c) => [formatCalendarDay(holidayRowCalendarDay(c.date)), c.note]));
+    const withClosures = rows.map((r) => {
+      const key = formatCalendarDay(r.date as Date);
+      return closedByDay.has(key)
+        ? { ...r, status: DeliveryScheduleStatus.SKIPPED, skipReason: `${CLOSURE_SKIP_PREFIX}${closedByDay.get(key) ? ` - ${closedByDay.get(key)}` : ''}`.slice(0, 250) }
+        : r;
+    });
+    await this.prisma.subscriptionDelivery.createMany({ data: withClosures, skipDuplicates: true });
   }
 
   /** Every billing-cycle boundary since startDate that has already passed, idempotent. */

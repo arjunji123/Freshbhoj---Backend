@@ -24,7 +24,12 @@ export class ListCouponsQuery extends AdminListQueryDto {
   /** active = isActive and within window; inactive = switched off; expired; scheduled = starts later */
   @IsOptional() @IsIn(['active', 'inactive', 'expired', 'scheduled']) status?: string;
   @IsOptional() @IsEnum(CouponType) type?: CouponType;
+  /** Only coupons created by this kitchen partner */
+  @IsOptional() @IsUUID() kitchenId?: string;
+  /** PLATFORM = created by FreshBhoj, KITCHEN = created by a kitchen partner */
+  @IsOptional() @IsIn(['PLATFORM', 'KITCHEN']) createdBy?: string;
 }
+const COUPON_KITCHEN_INCLUDE = { kitchen: { select: { id: true, name: true } } } satisfies Prisma.CouponInclude;
 const COUPON_SORT = ['createdAt', 'validFrom', 'validTill', 'usedCount', 'value', 'code'];
 
 export class CreateCouponDto {
@@ -86,7 +91,7 @@ export class AdminCouponsService {
   }
 
   private shape(c: any, u?: { redemptions: number; discountGivenRs: number; uniqueUsers: number; revenueRs: number }) {
-    return { ...c, status: this.status(c), usage: u ?? { redemptions: 0, discountGivenRs: 0, uniqueUsers: 0, revenueRs: 0 } };
+    return { ...c, createdBy: c.kitchenId ? 'KITCHEN' : 'PLATFORM', status: this.status(c), usage: u ?? { redemptions: 0, discountGivenRs: 0, uniqueUsers: 0, revenueRs: 0 } };
   }
 
   async list(q: ListCouponsQuery, res: any) {
@@ -94,6 +99,9 @@ export class AdminCouponsService {
     const range = dateRangeFilter(q.from, q.to);
     const where: Prisma.CouponWhereInput = {
       ...(q.type && { type: q.type }),
+      ...(q.kitchenId && { kitchenId: q.kitchenId }),
+      ...(q.createdBy === 'KITCHEN' && !q.kitchenId && { kitchenId: { not: null } }),
+      ...(q.createdBy === 'PLATFORM' && { kitchenId: null }),
       ...(q.status === 'active' && { isActive: true, validFrom: { lte: now }, validTill: { gt: now } }),
       ...(q.status === 'inactive' && { isActive: false }),
       ...(q.status === 'expired' && { validTill: { lte: now } }),
@@ -103,10 +111,11 @@ export class AdminCouponsService {
     };
     const orderBy = buildOrderBy(q, COUPON_SORT);
     if (q.format === 'csv') {
-      const rows = await this.prisma.coupon.findMany({ where, orderBy, take: CSV_MAX_ROWS });
+      const rows = await this.prisma.coupon.findMany({ where, orderBy, take: CSV_MAX_ROWS, include: COUPON_KITCHEN_INCLUDE });
       const usage = await this.usage(rows.map((r) => r.code));
       return csvResponse(res, 'coupons', [
         { header: 'Code', value: (r: any) => r.code }, { header: 'Title', value: (r: any) => r.title },
+        { header: 'Created by', value: (r: any) => r.kitchen?.name ?? 'FreshBhoj' },
         { header: 'Type', value: (r: any) => r.type }, { header: 'Value', value: (r: any) => r.value },
         { header: 'Min order', value: (r: any) => r.minOrderValue }, { header: 'Max discount', value: (r: any) => r.maxDiscount },
         { header: 'Valid from', value: (r: any) => r.validFrom }, { header: 'Valid till', value: (r: any) => r.validTill },
@@ -116,13 +125,13 @@ export class AdminCouponsService {
         { header: 'Discount given (INR)', value: (r: any) => usage.get(r.code)?.discountGivenRs ?? 0 },
       ], rows);
     }
-    const page = await paginate(this.prisma.coupon, { where, orderBy }, q);
+    const page = await paginate(this.prisma.coupon, { where, orderBy, include: COUPON_KITCHEN_INCLUDE }, q);
     const usage = await this.usage(page.items.map((c: any) => c.code));
     return { ...page, items: page.items.map((c: any) => this.shape(c, usage.get(c.code))) };
   }
 
   async detail(id: string) {
-    const c = await this.prisma.coupon.findUnique({ where: { id } });
+    const c = await this.prisma.coupon.findUnique({ where: { id }, include: COUPON_KITCHEN_INCLUDE });
     if (!c) throw AdminBadRequest.notFound('Coupon', id);
     const [usage, recent] = await Promise.all([
       this.usage([c.code]),
@@ -214,7 +223,7 @@ export class AdminCouponsService {
   }
 }
 
-@AdminOnly('Content · Coupons')
+@AdminOnly('Content · Coupons', 'content')
 @Controller('admin/content/coupons')
 export class AdminCouponsController {
   constructor(private readonly svc: AdminCouponsService) {}
@@ -416,7 +425,7 @@ export class AdminBannersService {
   }
 }
 
-@AdminOnly('Content · Banners')
+@AdminOnly('Content · Banners', 'content')
 @Controller('admin/content/banners')
 export class AdminBannersController {
   constructor(private readonly svc: AdminBannersService) {}
@@ -541,7 +550,7 @@ export class AdminAdsService {
   resume(id: string) { return this.act(id, 'resume'); }
 }
 
-@AdminOnly('Content · Ads')
+@AdminOnly('Content · Ads', 'content')
 @Controller('admin/content/ads')
 export class AdminAdsController {
   constructor(private readonly svc: AdminAdsService) {}
@@ -673,7 +682,7 @@ export class TopReferrersQuery {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50) limit?: number = 10;
 }
 
-@AdminOnly('Content · Referrals')
+@AdminOnly('Content · Referrals', 'content')
 @Controller('admin/content/referrals')
 export class AdminReferralsController {
   constructor(private readonly svc: AdminReferralsService) {}
@@ -744,7 +753,7 @@ export class AdminPremiumService {
   }
 }
 
-@AdminOnly('Content · Premium')
+@AdminOnly('Content · Premium', 'content')
 @Controller('admin/content/premium')
 export class AdminPremiumController {
   constructor(private readonly svc: AdminPremiumService) {}

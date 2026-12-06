@@ -9,6 +9,11 @@ export class UpdateDayHoursDto {
   @IsBoolean()
   isClosed: boolean;
 
+  @ApiPropertyOptional({ example: false, description: 'Set true when a session closes after midnight (e.g. 18:00-02:00). Otherwise end must be after start.' })
+  @IsOptional()
+  @IsBoolean()
+  isOvernight?: boolean;
+
   @ApiPropertyOptional({ example: '09:00', description: 'HH:mm, IST — session1Start/End must be set together, or not at all' })
   @IsOptional()
   @Matches(HHMM_REGEX, { message: HHMM_MESSAGE })
@@ -64,4 +69,33 @@ export class UpsertHolidayDto {
   @IsString()
   @MaxLength(200)
   note?: string;
+
+  @ApiPropertyOptional({ example: false, description: 'A session closes after midnight' })
+  @IsOptional()
+  @IsBoolean()
+  isOvernight?: boolean;
+}
+
+export class CreateClosureDto {
+  @ApiProperty({ example: '2026-11-12', description: 'First closed day (IST calendar date, YYYY-MM-DD)' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'from must be a date like 2026-11-12' })
+  from: string;
+
+  @ApiProperty({ example: '2026-11-14', description: 'Last closed day, inclusive' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'to must be a date like 2026-11-14' })
+  to: string;
+
+  @ApiPropertyOptional({ example: 'Closed for Diwali - back on the 15th!' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  message?: string;
+}
+
+export class RemoveClosureQuery {
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'from must be a date like 2026-11-12' })
+  from: string;
+
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'to must be a date like 2026-11-14' })
+  to: string;
 }

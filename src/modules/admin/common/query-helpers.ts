@@ -4,10 +4,12 @@ import { Prisma } from '@prisma/client';
 
 /** `?flag=true|false|1|0` -> boolean (anything else is left as-is so @IsBoolean rejects it). */
 export const QueryBool = () =>
-  Transform(({ value }) => {
-    if (value === 'true' || value === '1' || value === true) return true;
-    if (value === 'false' || value === '0' || value === false) return false;
-    return value;
+  Transform(({ value, obj, key }) => {
+    // The global pipe uses enableImplicitConversion, which turns the string 'false' into `true` BEFORE this runs: read the raw input.
+    const raw = obj && key in obj ? obj[key] : value;
+    if (raw === 'true' || raw === '1' || raw === true) return true;
+    if (raw === 'false' || raw === '0' || raw === false) return false;
+    return raw;
   });
 
 /** Trims strings; empty string -> undefined. */

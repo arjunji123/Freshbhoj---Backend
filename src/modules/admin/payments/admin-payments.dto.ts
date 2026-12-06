@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, Min } from 'class-validator';
 import { AdminListQueryDto } from '../common';
 
 class AmountRange extends AdminListQueryDto {
@@ -54,4 +54,10 @@ export class ListAdminWithdrawalsQuery extends AmountRange {
 
 export class ApproveWithdrawalDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300) note?: string;
+}
+
+export class PayoutBatchQuery {
+  /** Any date (YYYY-MM-DD) inside the IST week to calculate; default = last completed week. */
+  @ApiPropertyOptional({ example: '2026-12-01' })
+  @IsOptional() @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) week?: string;
 }

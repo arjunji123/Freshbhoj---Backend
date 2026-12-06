@@ -1,12 +1,15 @@
 import {
   IsDateString,
   IsEnum,
+  IsInt,
+  Max,
+  Min,
   IsOptional,
   IsString,
   IsUUID,
   MaxLength,
 } from 'class-validator';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { DeliverySlotType, OrderStatus, PaymentMethod } from '@prisma/client';
 import { PaginationQueryDto } from '../../../../common/dto/pagination.dto';
@@ -30,6 +33,14 @@ export class PlaceOrderDto {
   @IsOptional()
   @IsDateString()
   scheduledFor?: string;
+
+  @ApiPropertyOptional({ example: 20, description: 'Optional tip in whole rupees (bounded by the owner-configured max, default 200). Not taxed, not commissioned, refunded with the order.' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(1000)
+  tipAmount?: number;
 
   @ApiPropertyOptional({ example: 'Any instructions for the chef? (e.g. less spicy, no onions)' })
   @IsOptional()
@@ -67,4 +78,10 @@ export class OrderHistoryQueryDto extends PaginationQueryDto {
   @Transform(toStatusArray)
   @IsEnum(OrderStatus, { each: true })
   status?: OrderStatus[];
+}
+
+export class ScheduleSlotsQueryDto {
+  @ApiProperty({ description: 'Kitchen the cart belongs to' })
+  @IsUUID()
+  kitchenId: string;
 }

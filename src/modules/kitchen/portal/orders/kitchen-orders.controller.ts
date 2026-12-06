@@ -48,6 +48,16 @@ export class KitchenOrdersController {
     };
   }
 
+  @Get('scheduled')
+  @ApiOperation({
+    summary: 'Upcoming scheduled orders',
+    description: 'Orders booked for later (status SCHEDULED), soonest slot first. They join the active queue automatically shortly before their slot.',
+  })
+  @ApiEnvelopeArray(KitchenOrderCardDto)
+  async findScheduled(@CurrentKitchenAccount() account: KitchenAccount) {
+    return { message: 'Scheduled orders fetched', data: await this.kitchenOrdersService.findScheduled(account.id) };
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'One order, kitchen view' })
   @ApiEnvelope(KitchenOrderCardDto)

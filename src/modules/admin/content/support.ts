@@ -133,7 +133,7 @@ export class AdminFssaiService {
   }
 }
 
-@AdminOnly('Content · FSSAI')
+@AdminOnly('Content · FSSAI', 'support')
 @Controller('admin/content/fssai')
 export class AdminFssaiController {
   constructor(private readonly svc: AdminFssaiService) {}
@@ -153,11 +153,19 @@ export class ListEscalationsQuery extends AdminListQueryDto {
   @IsOptional() @IsEnum(EscalationStatus) status?: EscalationStatus;
   @IsOptional() @BoolQuery() @IsIn([true, false]) assigned?: boolean;
   @IsOptional() @IsString() assignee?: string;
+  /** BHOJAI = kitchen asked BhojAI for a human; ORDER_HELP = customer 'Get help with this order' */
+  @IsOptional() @IsIn(['BHOJAI', 'ORDER_HELP']) source?: string;
+  @IsOptional() @IsIn(['LATE', 'MISSING_ITEM', 'WRONG_ITEM', 'QUALITY', 'PAYMENT_REFUND', 'OTHER']) issueType?: string;
+  /** Tickets for one order */
+  @IsOptional() @IsUUID() orderId?: string;
 }
 const ESC_SORT = ['createdAt', 'resolvedAt', 'status'];
 
 export class AssignEscalationDto {
   @IsString() @MinLength(2) @MaxLength(80) assignee: string;
+}
+export class ReplyEscalationDto {
+  @IsString() @MinLength(1) @MaxLength(1000) body: string;
 }
 export class ResolveEscalationDto {
   @IsString() @MinLength(3) @MaxLength(1000) note: string;
@@ -169,7 +177,10 @@ export class AdminSupportService {
 
   private static readonly SELECT = {
     id: true, reason: true, status: true, createdAt: true, resolvedAt: true, assignedTo: true, assignedAt: true,
-    resolutionNote: true, conversationId: true,
+    resolutionNote: true, conversationId: true, source: true, issueType: true, orderId: true,
+    user: { select: { id: true, fullName: true, phone: true } },
+    order: { select: { id: true, orderNumber: true, status: true, totalAmount: true, paymentStatus: true, paymentMethod: true, kitchen: { select: { id: true, name: true } } } },
+    _count: { select: { messages: true } },
     account: { select: { id: true, phone: true, ownerName: true, kitchen: { select: { id: true, name: true } } } },
   } satisfies Prisma.BhojAiEscalationSelect;
 
@@ -179,6 +190,9 @@ export class AdminSupportService {
       ...(q.status && { status: q.status }),
       ...(q.assigned !== undefined && { assignedTo: q.assigned ? { not: null } : null }),
       ...(q.assignee && { assignedTo: { equals: q.assignee, mode: 'insensitive' } }),
+      ...(q.source && { source: q.source }),
+      ...(q.issueType && { issueType: q.issueType }),
+      ...(q.orderId && { orderId: q.orderId }),
       ...(range && { createdAt: range }),
       ...(q.q && {
         OR: [
@@ -186,6 +200,9 @@ export class AdminSupportService {
           { account: { phone: { contains: q.q } } },
           { account: { ownerName: { contains: q.q, mode: 'insensitive' } } },
           { account: { kitchen: { name: { contains: q.q, mode: 'insensitive' } } } },
+          { user: { phone: { contains: q.q } } },
+          { user: { fullName: { contains: q.q, mode: 'insensitive' } } },
+          { order: { orderNumber: { contains: q.q, mode: 'insensitive' } } },
         ],
       }),
     };
@@ -194,7 +211,8 @@ export class AdminSupportService {
       const rows = await this.prisma.bhojAiEscalation.findMany({ where, orderBy, take: CSV_MAX_ROWS, select: AdminSupportService.SELECT });
       return csvResponse(res, 'support-escalations', [
         { header: 'ID', value: (r: any) => r.id }, { header: 'Status', value: (r: any) => r.status },
-        { header: 'Kitchen', value: (r: any) => r.account.kitchen?.name }, { header: 'Phone', value: (r: any) => r.account.phone },
+        { header: 'Source', value: (r: any) => r.source }, { header: 'Issue', value: (r: any) => r.issueType }, { header: 'Order', value: (r: any) => r.order?.orderNumber },
+        { header: 'Kitchen', value: (r: any) => r.account?.kitchen?.name ?? r.order?.kitchen?.name }, { header: 'Phone', value: (r: any) => r.account?.phone ?? r.user?.phone },
         { header: 'Reason', value: (r: any) => r.reason }, { header: 'Assigned to', value: (r: any) => r.assignedTo },
         { header: 'Created', value: (r: any) => r.createdAt }, { header: 'Resolved', value: (r: any) => r.resolvedAt },
         { header: 'Resolution note', value: (r: any) => r.resolutionNote },
@@ -214,7 +232,22 @@ export class AdminSupportService {
           select: { id: true, role: true, text: true, createdAt: true },
         })).reverse()
       : [];
-    return { ...e, conversation: { id: e.conversationId, messages } };
+    const thread = e.source === 'ORDER_HELP'
+      ? await this.prisma.supportMessage.findMany({ where: { ticketId: id }, orderBy: { createdAt: 'asc' }, take: 200, select: { id: true, sender: true, body: true, createdAt: true } })
+      : [];
+    // Order context for the agent: what was ordered, what was paid, where it stands, and what is still refundable.
+    const order = e.orderId
+      ? await this.prisma.order.findUnique({
+          where: { id: e.orderId },
+          select: {
+            id: true, orderNumber: true, status: true, paymentMethod: true, paymentStatus: true, itemsTotal: true, discount: true, tipAmount: true,
+            taxes: true, deliveryFee: true, totalAmount: true, slotType: true, scheduledFor: true, createdAt: true, deliveredAt: true, cancelReason: true,
+            items: { select: { name: true, quantity: true, lineTotal: true } },
+            kitchen: { select: { id: true, name: true, contactPhone: true } },
+          },
+        })
+      : null;
+    return { ...e, conversation: { id: e.conversationId, messages }, thread, order, adminOrderPath: e.orderId ? `/admin/orders?open=${e.orderId}` : null };
   }
 
   async assign(id: string, assignee: string) {
@@ -222,6 +255,16 @@ export class AdminSupportService {
     if (!e) throw AdminBadRequest.notFound('Escalation', id);
     if (e.status === 'RESOLVED') throw AdminBadRequest.conflict('Escalation is already resolved');
     await this.prisma.bhojAiEscalation.update({ where: { id }, data: { assignedTo: assignee.trim(), assignedAt: new Date() } });
+    return this.detail(id);
+  }
+
+  /** Agent reply on a customer order-help ticket (visible to the customer on their order). */
+  async reply(id: string, body: string) {
+    const e = await this.prisma.bhojAiEscalation.findUnique({ where: { id }, select: { status: true, source: true } });
+    if (!e) throw AdminBadRequest.notFound('Escalation', id);
+    if (e.source !== 'ORDER_HELP') throw AdminBadRequest.conflict('Only customer order-help tickets have a reply thread');
+    if (e.status !== 'OPEN') throw AdminBadRequest.conflict('Reopen the ticket before replying');
+    await this.prisma.supportMessage.create({ data: { ticketId: id, sender: 'SUPPORT', body: body.trim() } });
     return this.detail(id);
   }
 
@@ -234,9 +277,11 @@ export class AdminSupportService {
       data: { status: 'RESOLVED', resolvedAt: new Date(), resolutionNote: note.trim() },
     });
     if (claimed.count === 0) throw AdminBadRequest.conflict('Escalation is already resolved');
-    await this.prisma.notification
-      .create({ data: { accountId: e.accountId, category: 'GENERAL', title: 'Support request resolved', body: note.trim(), data: { escalationId: id } } })
-      .catch(() => undefined);
+    if (e.accountId) {
+      await this.prisma.notification
+        .create({ data: { accountId: e.accountId, category: 'GENERAL', title: 'Support request resolved', body: note.trim(), data: { escalationId: id } } })
+        .catch(() => undefined);
+    }
     return this.detail(id);
   }
 
@@ -252,16 +297,17 @@ export class AdminSupportService {
   }
 }
 
-@AdminOnly('Content · Support')
+@AdminOnly('Content · Support', 'support')
 @Controller('admin/content/support')
 export class AdminSupportController {
   constructor(private readonly svc: AdminSupportService) {}
 
   @Get() @ApiAdminList({ sort: ESC_SORT, csv: true })
-  @ApiOperation({ summary: 'BhojAI human-escalation tickets (the only support-ticket source that exists)' })
+  @ApiOperation({ summary: 'Support tickets: BhojAI human escalations from kitchens and customer order-help requests (source filter)' })
   list(@Query() q: ListEscalationsQuery, @Res({ passthrough: true }) res: any) { return this.svc.list(q, res); }
   @Get(':id') detail(@Param('id') id: string) { return this.svc.detail(id); }
   @Post(':id/assign') @AuditAction('support.assign', 'BhojAiEscalation') assign(@Param('id') id: string, @Body() dto: AssignEscalationDto) { return this.svc.assign(id, dto.assignee); }
+  @Post(':id/reply') @AuditAction('support.reply', 'BhojAiEscalation') reply(@Param('id') id: string, @Body() dto: ReplyEscalationDto) { return this.svc.reply(id, dto.body); }
   @Post(':id/resolve') @AuditAction('support.resolve', 'BhojAiEscalation') resolve(@Param('id') id: string, @Body() dto: ResolveEscalationDto) { return this.svc.resolve(id, dto.note); }
   @Post(':id/reopen') @AuditAction('support.reopen', 'BhojAiEscalation') reopen(@Param('id') id: string) { return this.svc.reopen(id); }
 }
@@ -361,7 +407,7 @@ export class AdminWaitlistService {
   }
 }
 
-@AdminOnly('Content · Waitlist')
+@AdminOnly('Content · Waitlist', 'content')
 @Controller('admin/content/waitlist')
 export class AdminWaitlistController {
   constructor(private readonly svc: AdminWaitlistService) {}
@@ -413,7 +459,7 @@ export class AdminNotificationsService {
     const kitchens = audience === 'ALL_USERS' ? 0 : await this.prisma.kitchenAccount.count({ where: this.kitchenAccountWhere(city) });
     return {
       audience, city: city ?? null,
-      customers: { count: customers, deliverable: false, reason: 'No customer push or in-app broadcast channel exists (the customer inbox is derived from orders/wallet; FCM sending is not wired)' },
+      customers: { count: customers, deliverable: false, reason: 'This legacy kitchen-only tool cannot reach customers; use Admin > Broadcasts (POST /admin/broadcasts)' },
       kitchens: { count: kitchens, deliverable: true, channel: 'In-app notification feed of the partner app (no push)' },
     };
   }
@@ -439,7 +485,7 @@ export class AdminNotificationsService {
   }
 }
 
-@AdminOnly('Content · Notifications')
+@AdminOnly('Content · Notifications', 'content')
 @Controller('admin/content/notifications')
 export class AdminNotificationsController {
   constructor(private readonly svc: AdminNotificationsService) {}

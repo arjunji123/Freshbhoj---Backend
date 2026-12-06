@@ -43,6 +43,15 @@ export class PayoutDto {
 
   @ApiPropertyOptional({ nullable: true })
   paidAt: Date | null;
+
+  @ApiPropertyOptional({ example: 'WEEKLY_BATCH', description: 'MANUAL (requested by the kitchen) or WEEKLY_BATCH (automatic weekly calculation)' })
+  source?: string;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Weekly batch window start (IST Monday 00:00)' })
+  windowStart?: Date | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  windowEnd?: Date | null;
 }
 
 export class PayoutSummaryDto {

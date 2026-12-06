@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { captureServerError } from '../../telemetry/sentry';
 
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
@@ -74,6 +75,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
         `${request.method} ${request.url} → ${status}: ${logMessage || message}`,
         exception instanceof Error ? exception.stack : '',
       );
+      captureServerError(exception, { method: request.method, route: (request as any).route?.path ?? request.url, status });
     }
 
     response.status(status).json({

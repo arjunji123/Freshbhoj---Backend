@@ -42,6 +42,8 @@ enum CoinTransactionReason {
   SUBSCRIPTION_REDEMPTION
   /// Coins spent on an order that was then cancelled — handed back.
   ORDER_REFUND
+  /// Manual grant/deduction by an admin (the reason text lives in CoinTransaction.note).
+  ADMIN_ADJUSTMENT
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -75,14 +77,16 @@ model User {
   updatedAt           DateTime  @updatedAt
 
   // Referral / FreshBhoj Coins
-  referralCode     String?           @unique // Every user gets one at signup, shared to invite others
-  coinsBalance     Int               @default(0) // FreshBhoj Coins
-  referredById     String? // Set once, the first time this user redeems someone else's code
-  referredBy       User?             @relation("Referrals", fields: [referredById], references: [id], onDelete: SetNull)
-  referrals        User[]            @relation("Referrals")
-  coinTransactions CoinTransaction[]
+  referralCode              String?                            @unique // Every user gets one at signup, shared to invite others
+  coinsBalance              Int                                @default(0) // FreshBhoj Coins
+  referredById              String? // Set once, the first time this user redeems someone else's code
+  referredBy                User?                              @relation("Referrals", fields: [referredById], references: [id], onDelete: SetNull)
+  referrals                 User[]                             @relation("Referrals")
+  coinTransactions          CoinTransaction[]
   notificationReads         CustomerNotificationRead[]
   notificationCategoryReads CustomerNotificationCategoryRead[]
+  deviceTokens              DeviceToken[]
+  customerNotifications     CustomerNotification[]
 
   // Relations
   refreshTokens RefreshToken[]
@@ -92,6 +96,7 @@ model User {
   addresses              Address[]
   cart                   Cart?
   orders                 Order[]
+  supportTickets         BhojAiEscalation[]
   reviews                Review[]
   reviewHelpfulVotes     ReviewHelpfulVote[]
   favorites              Favorite[]
@@ -120,6 +125,8 @@ model CoinTransaction {
   user      User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
   amount    Int // Positive for earnings, negative for order redemptions
   reason    CoinTransactionReason
+  /// Internal admin note (ADMIN_ADJUSTMENT only). Never shown to the customer.
+  note      String?
   createdAt DateTime              @default(now())
 
   @@index([userId])
@@ -195,12 +202,15 @@ model OtpLog {
   isUsed      Boolean    @default(false)
   expiresAt   DateTime
   createdAt   DateTime   @default(now())
+  /// Requesting client IP (admin OTP log viewer). NULL on rows created before this column existed.
+  ipAddress   String?
 
   // Optional: link to user if already exists
   userId String?
   user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([phone, isUsed])
+  @@index([createdAt])
   @@map("otp_logs")
 }
 
@@ -265,6 +275,8 @@ enum GoalTag {
 
 enum OrderStatus {
   PENDING_PAYMENT
+  /// Scheduled for later: paid/reserved but not yet in the kitchen's active queue (see scheduled-promotion job).
+  SCHEDULED
   PLACED
   ACCEPTED
   PREPARING
@@ -343,27 +355,34 @@ model ServiceableArea {
 // ─────────────────────────────────────────────────────────────────────────────
 
 model Kitchen {
-  id          String        @id @default(uuid())
-  slug        String        @unique
+  id                        String         @id @default(uuid())
+  /// Owner-set commission % for this kitchen (0-50). Null = use the platform-wide value. Applies to NEW orders only.
+  commissionPercentOverride Decimal?       @db.Decimal(5, 2)
+  slug                      String         @unique
   /// Unique lowercase @handle (letters, digits, `.`, `_`), shown under the name and under story circles.
-  username    String?       @unique
-  name        String
-  tagline     String?
-  description String?
-  logoUrl     String?
-  coverImage  String?
-  isVerified  Boolean       @default(false)
-  status      KitchenStatus @default(ACTIVE)
+  username                  String?        @unique
+  name                      String
+  tagline                   String?
+  description               String?
+  logoUrl                   String?
+  coverImage                String?
+  isVerified                Boolean        @default(false)
+  status                    KitchenStatus  @default(ACTIVE)
   /// Curated demo kitchen (see prisma/seed-demo.ts). Hidden from every public/customer
   /// surface unless env SHOW_DEMO_DATA=true — use `activeKitchenWhere()` (common/utils/demo.ts).
-  isDemo      Boolean       @default(false)
+  isDemo                    Boolean        @default(false)
   /// State captured when an admin suspends the kitchen, so unsuspend restores exactly that
   /// (e.g. a PAUSED kitchen stays PAUSED). Null for kitchens suspended before this existed.
-  preSuspendStatus    KitchenStatus?
-  preSuspendAccepting Boolean?
+  preSuspendStatus          KitchenStatus?
+  preSuspendAccepting       Boolean?
+  /// Why an admin suspended/deactivated the kitchen (shown to the partner). Cleared on unsuspend/activate.
+  moderationReason          String?
+  moderatedAt               DateTime?
 
   // Trust / quality signals
   fssaiLicense  String?
+  /// Optional GSTIN shown on invoices when the kitchen is GST-registered.
+  gstin         String?
   hygieneScore  Float?
   rating        Float   @default(0)
   ratingCount   Int     @default(0)
@@ -414,6 +433,7 @@ model Kitchen {
   stories   KitchenStory[]
   reviews   Review[]
   orders    Order[]
+  coupons   Coupon[]
   followers KitchenFollow[]
 
   operatingHours      KitchenOperatingHours[]
@@ -475,11 +495,13 @@ enum DayOfWeek {
 /// falls back to the legacy single-window fields until a partner sets these up
 /// (lazily backfilled on first read of `GET /partner/operating-hours`).
 model KitchenOperatingHours {
-  id        String    @id @default(uuid())
-  kitchenId String
-  kitchen   Kitchen   @relation(fields: [kitchenId], references: [id], onDelete: Cascade)
-  dayOfWeek DayOfWeek
-  isClosed  Boolean   @default(false)
+  id          String    @id @default(uuid())
+  kitchenId   String
+  kitchen     Kitchen   @relation(fields: [kitchenId], references: [id], onDelete: Cascade)
+  dayOfWeek   DayOfWeek
+  isClosed    Boolean   @default(false)
+  /// Explicit opt-in for a session that ends after midnight (e.g. 18:00-02:00). Without it, end must be after start.
+  isOvernight Boolean   @default(false)
 
   // Two sessions per day (e.g. lunch/dinner) — both optional, both-or-neither.
   session1Start String? // "HH:mm", IST
@@ -735,8 +757,12 @@ model Coupon {
   perUserLimit  Int        @default(1)
   usedCount     Int        @default(0)
   isActive      Boolean    @default(true)
+  /// Set for coupons created by a kitchen partner: only applies to that kitchen's carts; the kitchen bears the discount.
+  kitchenId     String?
+  kitchen       Kitchen?   @relation(fields: [kitchenId], references: [id], onDelete: Cascade)
   createdAt     DateTime   @default(now())
 
+  @@index([kitchenId])
   @@index([isActive, validTill])
   @@map("coupons")
 }
@@ -760,12 +786,14 @@ model DeliveryPartner {
 }
 
 model Order {
-  id          String  @id @default(uuid())
-  orderNumber String  @unique // e.g. FB-92834
-  userId      String
-  user        User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  kitchenId   String
-  kitchen     Kitchen @relation(fields: [kitchenId], references: [id], onDelete: Restrict)
+  id            String  @id @default(uuid())
+  orderNumber   String  @unique // e.g. FB-92834
+  /// Invoice / bill-of-supply number, assigned on first invoice view (series FB/<FY>/<6 digits>).
+  invoiceNumber String? @unique
+  userId        String
+  user          User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kitchenId     String
+  kitchen       Kitchen @relation(fields: [kitchenId], references: [id], onDelete: Restrict)
 
   addressId       String?
   address         Address? @relation(fields: [addressId], references: [id], onDelete: SetNull)
@@ -792,16 +820,22 @@ model Order {
   paymentStatus PaymentStatus @default(PENDING)
   paymentRef    String?
 
-  slotType     DeliverySlotType @default(NOW)
-  scheduledFor DateTime?
-  orderNotes   String?
+  /// Optional tip for the kitchen/delivery, whole rupees. Separate from itemsTotal, never taxed or commissioned; refunded with the order.
+  tipAmount           Int              @default(0)
+  slotType            DeliverySlotType @default(NOW)
+  scheduledFor        DateTime?
+  /// Set when a SCHEDULED order was released to the kitchen queue (idempotency marker).
+  scheduledPromotedAt DateTime?
+  orderNotes          String?
 
-  etaMinutes   Int       @default(30)
-  placedAt     DateTime?
-  acceptedAt   DateTime?
-  deliveredAt  DateTime?
-  cancelledAt  DateTime?
-  cancelReason String?
+  etaMinutes        Int       @default(30)
+  /// Platform commission % frozen when the order was created (kitchen override, else platform value). Null on legacy orders.
+  commissionPercent Decimal?  @db.Decimal(5, 2)
+  placedAt          DateTime?
+  acceptedAt        DateTime?
+  deliveredAt       DateTime?
+  cancelledAt       DateTime?
+  cancelReason      String?
 
   deliveryPartnerId String?
   deliveryPartner   DeliveryPartner? @relation(fields: [deliveryPartnerId], references: [id], onDelete: SetNull)
@@ -809,11 +843,13 @@ model Order {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  items    OrderItem[]
-  events   OrderStatusEvent[]
-  reviews  Review[]
-  messages OrderMessage[]
+  items          OrderItem[]
+  events         OrderStatusEvent[]
+  reviews        Review[]
+  messages       OrderMessage[]
+  supportTickets BhojAiEscalation[]
 
+  @@index([status, scheduledFor])
   @@index([userId, createdAt])
   @@index([kitchenId, status])
   @@index([kitchenId, createdAt])
@@ -899,17 +935,22 @@ model Review {
   orderId   String?
   order     Order?  @relation(fields: [orderId], references: [id], onDelete: SetNull)
 
-  rating     Int // 1..5
-  comment    String?
-  photos     String[] @default([])
+  rating       Int // 1..5
+  comment      String?
+  photos       String[]  @default([])
   /// Quick chips: "Clean", "Well-packed", "Eco-friendly"
-  tags       String[] @default([])
-  isVerified Boolean  @default(false)
-  likeCount  Int      @default(0)
+  tags         String[]  @default([])
+  isVerified   Boolean   @default(false)
+  likeCount    Int       @default(0)
   /// Owner-moderation: hidden reviews are excluded from public lists and rating aggregates.
   isHidden     Boolean   @default(false)
   hiddenReason String?
   hiddenAt     DateTime?
+
+  /// Kitchen's public reply (one per review). Hidden together with the review.
+  replyText      String?
+  replyAt        DateTime?
+  replyUpdatedAt DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -949,25 +990,25 @@ model Reel {
   mealId    String?
   meal      Meal?   @relation(fields: [mealId], references: [id], onDelete: SetNull)
 
-  videoUrl     String
-  thumbnailUrl String?
-  caption      String?
-  hashtags     String[]   @default([])
-  durationSec  Int        @default(0)
-  status       ReelStatus @default(PUBLISHED)
+  videoUrl         String
+  thumbnailUrl     String?
+  caption          String?
+  hashtags         String[]   @default([])
+  durationSec      Int        @default(0)
+  status           ReelStatus @default(PUBLISHED)
   /// Temporarily hidden from the feed, resumable — distinct from ARCHIVED
   /// (permanent, one-way). A paused reel keeps its stats and can go live again.
-  isPaused     Boolean    @default(false)
+  isPaused         Boolean    @default(false)
   /// Ops-set promotional flag — no self-serve boost flow or spend tracking yet.
-  isSponsored  Boolean    @default(false)
+  isSponsored      Boolean    @default(false)
   /// Set when the owner-admin hides the reel (status is flipped to ARCHIVED). Null = not moderated.
   moderationReason String?
   moderatedAt      DateTime?
 
-  viewCount    Int @default(0)
-  likeCount    Int @default(0)
-  shareCount   Int @default(0)
-  commentCount Int @default(0)
+  viewCount     Int     @default(0)
+  likeCount     Int     @default(0)
+  shareCount    Int     @default(0)
+  commentCount  Int     @default(0)
   /// The kitchen chose to keep this reel's like count private — viewers never see the number.
   hideLikeCount Boolean @default(false)
 
@@ -1311,6 +1352,7 @@ model KitchenAccount {
   payouts                 Payout[]
   bhojAiConversations     BhojAiConversation[]
   bhojAiEscalations       BhojAiEscalation[]
+  deviceTokens            DeviceToken[]
 
   @@index([status])
   @@map("kitchen_accounts")
@@ -1487,8 +1529,18 @@ enum EscalationStatus {
 /// scope of "escalate to a specialist" for now.
 model BhojAiEscalation {
   id             String              @id @default(uuid())
-  accountId      String
-  account        KitchenAccount      @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  /// Kitchen partner who raised it (BhojAI escalation). Null for customer order-help tickets.
+  accountId      String?
+  account        KitchenAccount?     @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  /// 'BHOJAI' (kitchen asked for a human) | 'ORDER_HELP' (customer opened help from an order).
+  source         String              @default("BHOJAI")
+  /// ORDER_HELP: the customer, the order and the issue type (LATE, MISSING_ITEM, WRONG_ITEM, QUALITY, PAYMENT_REFUND, OTHER).
+  userId         String?
+  user           User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
+  orderId        String?
+  order          Order?              @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  issueType      String?
+  messages       SupportMessage[]
   conversationId String?
   conversation   BhojAiConversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
   reason         String
@@ -1501,7 +1553,27 @@ model BhojAiEscalation {
   resolutionNote String?
 
   @@index([status, createdAt])
+  @@index([orderId])
+  @@index([userId])
   @@map("bhojai_escalations")
+}
+
+enum SupportSenderType {
+  CUSTOMER
+  SUPPORT
+}
+
+/// A message on a customer order-help ticket (the customer <-> FreshBhoj support thread).
+model SupportMessage {
+  id        String            @id @default(uuid())
+  ticketId  String
+  ticket    BhojAiEscalation  @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  sender    SupportSenderType
+  body      String
+  createdAt DateTime          @default(now())
+
+  @@index([ticketId, createdAt])
+  @@map("support_messages")
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1567,6 +1639,20 @@ model Payout {
   processedAt DateTime?
   paidAt      DateTime?
 
+  /// MANUAL = kitchen tapped "request payout"; WEEKLY_BATCH = created by the payout-batch job.
+  source           String    @default("MANUAL")
+  /// Batch window [windowStart, windowEnd) - IST-Monday-midnight aligned. Null for MANUAL payouts.
+  windowStart      DateTime?
+  windowEnd        DateTime?
+  batchOrderCount  Int?
+  /// Commission base of the window's delivered, non-refunded orders (see commissionBaseToNet).
+  batchGrossAmount Int?
+  batchCommission  Int?
+  /// Commission base of delivered-but-refunded orders in the window, excluded from the payout.
+  batchRefunds     Int?
+
+  /// Exactly one batch per kitchen account per window (NULL windowStart rows - manual payouts - never collide).
+  @@unique([accountId, windowStart])
   @@index([accountId, status])
   @@map("payouts")
 }
@@ -1777,6 +1863,8 @@ enum CustomerWalletTransactionReason {
   SUBSCRIPTION_PAYMENT
   WITHDRAWAL
   REFUND
+  /// Manual credit/debit by an admin (the reason text lives in CustomerWalletTransaction.note).
+  ADMIN_ADJUSTMENT
 }
 
 model CustomerWallet {
@@ -1804,6 +1892,8 @@ model CustomerWalletTransaction {
   /// The order/subscription/withdrawal this entry is for, when applicable —
   /// no enforced FK, same reasoning as WalletTransaction.referenceId.
   referenceId String?
+  /// Internal admin note (ADMIN_ADJUSTMENT only). Never shown to the customer.
+  note        String?
   createdAt   DateTime                        @default(now())
 
   @@index([walletId, createdAt])
@@ -1920,17 +2010,17 @@ model KitchenStory {
   meal         Meal?     @relation(fields: [mealId], references: [id], onDelete: SetNull)
 
   /// Denormalised from the kitchen so the city feed is a single indexed read.
-  city        String
-  durationSec Int      @default(15)
-  viewCount   Int      @default(0)
-  likeCount   Int      @default(0)
-  shareCount  Int      @default(0)
+  city          String
+  durationSec   Int      @default(15)
+  viewCount     Int      @default(0)
+  likeCount     Int      @default(0)
+  shareCount    Int      @default(0)
   /// The kitchen chose to keep this story's like count private — viewers never see the number.
-  hideLikeCount Boolean @default(false)
-  isActive    Boolean  @default(true)
+  hideLikeCount Boolean  @default(false)
+  isActive      Boolean  @default(true)
   /// Stories disappear after this instant. Set to +24h on publish.
-  expiresAt   DateTime
-  createdAt   DateTime @default(now())
+  expiresAt     DateTime
+  createdAt     DateTime @default(now())
 
   views KitchenStoryView[]
   likes KitchenStoryLike[]
@@ -2034,7 +2124,6 @@ model RateLimitBucket {
   @@map("rate_limit_buckets")
 }
 
-
 // ─────────────────────────────────────────────────────────────────────────────
 // CUSTOMER NOTIFICATION READ STATE (per-item + per-category)
 // The inbox is derived (see CustomerNotificationsService); these only record
@@ -2055,7 +2144,7 @@ model CustomerNotificationRead {
 model CustomerNotificationCategoryRead {
   userId   String
   user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  /// ORDER | SUBSCRIPTION | WALLET
+  /// ORDER | SUBSCRIPTION | WALLET | BROADCAST
   category String
   readAt   DateTime
 
@@ -2083,30 +2172,29 @@ enum HomeBannerPlacement {
 }
 
 model HomeBanner {
-  id            String              @id @default(uuid())
-  title         String
-  subtitle      String?
-  imageUrl      String?
+  id           String              @id @default(uuid())
+  title        String
+  subtitle     String?
+  imageUrl     String?
   /// Gradient start/end colour tokens or hex values, e.g. "#1F8A4C"
-  gradientFrom  String?
-  gradientTo    String?
-  ctaLabel      String?
-  ctaType       HomeBannerCtaType?
-  ctaTarget     String?
-  placement     HomeBannerPlacement @default(HOME_TOP)
+  gradientFrom String?
+  gradientTo   String?
+  ctaLabel     String?
+  ctaType      HomeBannerCtaType?
+  ctaTarget    String?
+  placement    HomeBannerPlacement @default(HOME_TOP)
   /// null = shown in every city
-  city          String?
-  startsAt      DateTime?
-  endsAt        DateTime?
-  isActive      Boolean             @default(true)
-  sortOrder     Int                 @default(0)
-  createdAt     DateTime            @default(now())
-  updatedAt     DateTime            @updatedAt
+  city         String?
+  startsAt     DateTime?
+  endsAt       DateTime?
+  isActive     Boolean             @default(true)
+  sortOrder    Int                 @default(0)
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
 
   @@index([isActive, placement, sortOrder])
   @@map("home_banners")
 }
-
 
 /// Owner-admin audit trail: every non-GET /admin request, plus semantic actions
 /// (e.g. 'kitchen.approve') named via @AuditAction(). Written by AdminAuditService.
@@ -2118,8 +2206,14 @@ model AdminAuditLog {
   summary    String
   metadata   Json?
   ip         String?
+  /// Who did it. actorId is NOT a foreign key: deleting a staff account keeps its history (name/role are snapshots).
+  /// NULL actorId + actorRole OWNER = the owner access code.
+  actorId    String?
+  actorName  String?
+  actorRole  String?
   createdAt  DateTime @default(now())
 
+  @@index([actorId, createdAt])
   @@index([createdAt])
   @@index([action, createdAt])
   @@index([entityType, entityId])
@@ -2135,4 +2229,181 @@ model AppConfig {
   updatedAt DateTime @updatedAt
 
   @@map("app_configs")
+}
+
+/// Owner-edited legal text (terms / privacy / refund / content). Absent row => the built-in static text is served.
+model LegalContent {
+  key       String   @id
+  title     String
+  body      String
+  version   Int      @default(1)
+  updatedAt DateTime @updatedAt
+
+  revisions LegalContentRevision[]
+
+  @@map("legal_contents")
+}
+
+/// Last N saved versions of a legal document (older ones are pruned on save).
+model LegalContentRevision {
+  id        String       @id @default(uuid())
+  key       String
+  content   LegalContent @relation(fields: [key], references: [key], onDelete: Cascade)
+  title     String
+  body      String
+  version   Int
+  createdAt DateTime     @default(now())
+
+  @@index([key, version])
+  @@map("legal_content_revisions")
+}
+
+/// One row per direct-to-Cloudinary asset the backend has verified and handed back to a client, so the
+/// same asset can never be claimed twice (or by a second account).
+model UploadClaim {
+  id        String   @id @default(uuid())
+  publicId  String   @unique
+  ownerType String
+  ownerId   String
+  purpose   String
+  bytes     Int
+  createdAt DateTime @default(now())
+
+  @@index([ownerType, ownerId])
+  @@map("upload_claims")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PUSH NOTIFICATIONS + ADMIN BROADCASTS
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum DevicePlatform {
+  ANDROID
+  IOS
+  WEB
+}
+
+/// One row per physical device token (FCM). Owned by exactly one customer (userId)
+/// OR one kitchen account (accountId). `token` is globally unique so a device that
+/// changes owner (logout / login as someone else) simply moves the row.
+model DeviceToken {
+  id         String          @id @default(uuid())
+  token      String          @unique
+  /// Stable per-install id sent by the client; a new token with the same deviceId replaces the old one (rotation).
+  deviceId   String?
+  platform   DevicePlatform
+  appVersion String?
+  userId     String?
+  user       User?           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId  String?
+  account    KitchenAccount? @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  lastSeenAt DateTime        @default(now())
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  @@index([userId])
+  @@index([accountId])
+  @@index([deviceId])
+  @@map("device_tokens")
+}
+
+enum BroadcastAudience {
+  CUSTOMERS
+  KITCHENS
+  BOTH
+}
+
+enum BroadcastStatus {
+  SCHEDULED
+  SENDING
+  SENT
+  FAILED
+  CANCELLED
+}
+
+/// Admin broadcast. Sending is claimed atomically (SCHEDULED -> SENDING) so the cron and "send now" can never double-send.
+model Broadcast {
+  id            String            @id @default(uuid())
+  title         String
+  body          String
+  /// In-app path the notification opens, e.g. "/k/some-kitchen" or "/orders". Null = just opens the inbox.
+  deepLink      String?
+  audience      BroadcastAudience
+  /// { customers?: { type, city?, days? }, kitchens?: { type, status?, city? } }
+  segment       Json
+  /// PROMOTION respects the customer "promotions" preference for push; SERVICE (important notice) does not.
+  kind          String            @default("PROMOTION")
+  status        BroadcastStatus   @default(SCHEDULED)
+  scheduledAt   DateTime
+  startedAt     DateTime?
+  sentAt        DateTime?
+  targetedCount Int               @default(0)
+  inAppCount    Int               @default(0)
+  pushSent      Int               @default(0)
+  pushFailed    Int               @default(0)
+  pushSkipped   Int               @default(0)
+  error         String?
+  createdBy     String            @default("owner")
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  notifications CustomerNotification[]
+
+  @@index([status, scheduledAt])
+  @@index([createdAt])
+  @@map("broadcasts")
+}
+
+/// Stored (non-derived) customer inbox entries. Today only admin broadcasts write here.
+model CustomerNotification {
+  id          String     @id @default(uuid())
+  userId      String
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  broadcastId String?
+  broadcast   Broadcast? @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+  title       String
+  body        String
+  deepLink    String?
+  createdAt   DateTime   @default(now())
+
+  @@unique([userId, broadcastId])
+  @@index([userId, createdAt])
+  @@map("customer_notifications")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ADMIN STAFF ACCOUNTS (the owner's ADMIN_ACCESS_CODE is NOT a row: it is always OWNER)
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum AdminStaffRole {
+  ADMIN
+  SUPPORT
+  FINANCE
+  VIEWER
+}
+
+/// A staff admin. Logs in with ONE access code `fba_<codePrefix>_<secret>`: the (non-secret, unique) prefix
+/// finds the row in O(1), the secret is verified against `codeHash` (scrypt, constant-time compare).
+/// The full code is shown once at creation/rotation and never stored.
+model AdminAccount {
+  id             String         @id @default(uuid())
+  name           String
+  role           AdminStaffRole
+  note           String?
+  codePrefix     String         @unique
+  /// scrypt$N$r$p$saltB64$hashB64
+  codeHash       String
+  isActive       Boolean        @default(true)
+  /// Embedded in every issued JWT; bumping it (rotate, deactivate, sign out everywhere) kills live sessions at once.
+  tokenVersion   Int            @default(0)
+  failedAttempts Int            @default(0)
+  lockedUntil    DateTime?
+  lastLoginAt    DateTime?
+  lastLoginIp    String?
+  codeRotatedAt  DateTime?
+  createdByName  String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@map("admin_accounts")
 }

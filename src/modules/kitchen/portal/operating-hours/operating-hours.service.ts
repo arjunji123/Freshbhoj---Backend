@@ -1,8 +1,11 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { DayOfWeek } from '@prisma/client';
+import { DayOfWeek, DeliveryScheduleStatus } from '@prisma/client';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { getIstTodayDateOnly } from '../../../../common/utils/kitchen';
-import { UpdateDayHoursDto, UpsertHolidayDto } from './dto/operating-hours.dto';
+import { timingProblem } from '../../../../common/utils/timing';
+import { groupClosureRows, formatCalendarDay, holidayDbDate, holidayRowCalendarDay, MAX_CLOSURE_DAYS, parseCalendarDay } from '../../../../common/utils/closures';
+import { getIstCalendarDate } from '../../../../common/utils/kitchen';
+import { CreateClosureDto, UpdateDayHoursDto, UpsertHolidayDto } from './dto/operating-hours.dto';
 
 const ALL_DAYS: DayOfWeek[] = [
   DayOfWeek.MONDAY,
@@ -17,6 +20,8 @@ const ALL_DAYS: DayOfWeek[] = [
 const HOLIDAY_WINDOW_DAYS = 60;
 const IST_OFFSET_MIN = 330;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Deliveries skipped by a closure carry this prefix so removing the closure restores only those. */
+export const CLOSURE_SKIP_PREFIX = 'Kitchen closed';
 
 type SessionPairs = { session1Start?: string; session1End?: string; session2Start?: string; session2End?: string };
 
@@ -51,17 +56,20 @@ export class OperatingHoursService {
       }),
     ]);
 
-    return { weekly, holidays: holidays.map((h) => this.serializeHoliday(h)) };
+    const serialized = holidays.map((h) => this.serializeHoliday(h));
+    return { weekly, holidays: serialized, closures: this.groupClosures(serialized) };
   }
 
   async updateDay(accountId: string, dayOfWeek: DayOfWeek, dto: UpdateDayHoursDto) {
     const kitchen = await this.requireKitchen(accountId);
     this.assertSessionPairs(dto);
+    this.assertTimings(dto, dto.isOvernight ?? false);
 
     return this.prisma.kitchenOperatingHours.upsert({
       where: { kitchenId_dayOfWeek: { kitchenId: kitchen.id, dayOfWeek } },
       update: {
         isClosed: dto.isClosed,
+        isOvernight: dto.isOvernight ?? false,
         session1Start: dto.session1Start ?? null,
         session1End: dto.session1End ?? null,
         session2Start: dto.session2Start ?? null,
@@ -70,6 +78,7 @@ export class OperatingHoursService {
       create: {
         kitchenId: kitchen.id,
         dayOfWeek,
+        isOvernight: dto.isOvernight ?? false,
         isClosed: dto.isClosed,
         session1Start: dto.session1Start ?? null,
         session1End: dto.session1End ?? null,
@@ -82,6 +91,7 @@ export class OperatingHoursService {
   async upsertHoliday(accountId: string, dto: UpsertHolidayDto) {
     const kitchen = await this.requireKitchen(accountId);
     this.assertSessionPairs(dto);
+    if (!dto.isClosed) this.assertTimings(dto, dto.isOvernight ?? false);
     const date = this.parseIstDateOnly(dto.date);
 
     const row = await this.prisma.kitchenHolidayOverride.upsert({
@@ -114,6 +124,91 @@ export class OperatingHoursService {
     const date = this.parseIstDateOnly(dateStr);
     await this.prisma.kitchenHolidayOverride.deleteMany({ where: { kitchenId: kitchen.id, date } });
     return { date: dateStr };
+  }
+
+  /**
+   * "Closed from 12 Nov to 14 Nov" — stored as one closed `KitchenHolidayOverride` per day, which every
+   * existing open/closed check (cart, checkout, kitchen cards) already honours. Scheduled subscription
+   * deliveries in the range are marked SKIPPED, the same status a kitchen-initiated skip uses.
+   */
+  async createClosure(accountId: string, dto: CreateClosureDto) {
+    const kitchen = await this.requireKitchen(accountId);
+    const { from, to } = this.parseClosureRange(dto.from, dto.to);
+    const note = dto.message?.trim() || null;
+    const days: Date[] = [];
+    for (let d = from; d.getTime() <= to.getTime(); d = new Date(d.getTime() + DAY_MS)) days.push(d);
+
+    await this.prisma.$transaction([
+      ...days.map((day) => {
+        const date = holidayDbDate(day);
+        return this.prisma.kitchenHolidayOverride.upsert({
+          where: { kitchenId_date: { kitchenId: kitchen.id, date } },
+          update: { isClosed: true, session1Start: null, session1End: null, session2Start: null, session2End: null, note },
+          create: { kitchenId: kitchen.id, date, isClosed: true, note },
+        });
+      }),
+      this.prisma.subscriptionDelivery.updateMany({
+        where: { subscription: { kitchenId: kitchen.id }, status: DeliveryScheduleStatus.SCHEDULED, date: { gte: from, lte: to } },
+        data: { status: DeliveryScheduleStatus.SKIPPED, skipReason: this.closureSkipReason(note) },
+      }),
+    ]);
+    return { from: formatCalendarDay(from), to: formatCalendarDay(to), message: note, days: days.length };
+  }
+
+  async removeClosure(accountId: string, fromStr: string, toStr: string) {
+    const kitchen = await this.requireKitchen(accountId);
+    const from = parseCalendarDay(fromStr);
+    const to = parseCalendarDay(toStr);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to < from) throw new BadRequestException('Invalid date range');
+    if ((to.getTime() - from.getTime()) / DAY_MS > MAX_CLOSURE_DAYS) throw new BadRequestException(`A closure can span at most ${MAX_CLOSURE_DAYS} days`);
+    const removed = await this.prisma.$transaction([
+      this.prisma.kitchenHolidayOverride.deleteMany({
+        where: { kitchenId: kitchen.id, isClosed: true, date: { gte: holidayDbDate(from), lte: holidayDbDate(to) } },
+      }),
+      // Deliveries this closure skipped come back (only ones it skipped itself, never a manual skip).
+      this.prisma.subscriptionDelivery.updateMany({
+        where: {
+          subscription: { kitchenId: kitchen.id },
+          status: DeliveryScheduleStatus.SKIPPED,
+          skipReason: { startsWith: CLOSURE_SKIP_PREFIX },
+          date: { gte: from, lte: to },
+        },
+        data: { status: DeliveryScheduleStatus.SCHEDULED, skipReason: null },
+      }),
+    ]);
+    return { from: fromStr, to: toStr, daysRemoved: removed[0].count };
+  }
+
+  private closureSkipReason(note: string | null) {
+    return `${CLOSURE_SKIP_PREFIX}${note ? ` - ${note}` : ''}`.slice(0, 250);
+  }
+
+  private groupClosures(rows: Array<{ date: string; isClosed: boolean; note: string | null }>) {
+    return groupClosureRows(rows);
+  }
+
+  private parseClosureRange(fromStr: string, toStr: string) {
+    const from = parseCalendarDay(fromStr);
+    const to = parseCalendarDay(toStr);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || formatCalendarDay(from) !== fromStr || formatCalendarDay(to) !== toStr) {
+      throw new BadRequestException('Enter real calendar dates');
+    }
+    const today = getIstCalendarDate();
+    if (from < today) throw new BadRequestException('A closure cannot start in the past');
+    if (to < from) throw new BadRequestException('The last closed day must be on or after the first');
+    if ((to.getTime() - today.getTime()) / DAY_MS > MAX_CLOSURE_DAYS) {
+      throw new BadRequestException(`You can schedule a closure up to ${MAX_CLOSURE_DAYS} days ahead`);
+    }
+    return { from, to };
+  }
+
+  private assertTimings(dto: SessionPairs & { isClosed?: boolean }, overnight: boolean) {
+    if (dto.isClosed) return;
+    for (const [s, e] of [[dto.session1Start, dto.session1End], [dto.session2Start, dto.session2End]] as const) {
+      if (!s || !e) continue;
+      const problem = timingProblem(s, e, overnight);
+      if (problem) throw new BadRequestException(problem);
+    }
   }
 
   // ──────────────────────────────────────────────────────────────────────────

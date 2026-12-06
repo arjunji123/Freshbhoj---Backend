@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { OrderStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { Paginated, paginate, toSkip } from '../../../../common/dto/pagination.dto';
 import { ALLOWED_TRANSITIONS, ACTIVE_STATUSES } from '../../../customer/orders/orders.constants';
@@ -13,6 +13,9 @@ const KITCHEN_ORDER_SELECT = Prisma.validator<Prisma.OrderSelect>()({
   paymentStatus: true,
   paymentMethod: true,
   totalAmount: true,
+  tipAmount: true,
+  slotType: true,
+  scheduledFor: true,
   orderNotes: true,
   placedAt: true,
   createdAt: true,
@@ -84,6 +87,18 @@ export class KitchenOrdersService {
     return rows.map((row) => this.toCard(row));
   }
 
+  /** Upcoming scheduled orders (not yet in the active queue), soonest slot first. */
+  async findScheduled(accountId: string) {
+    const kitchen = await this.requireKitchen(accountId);
+    const rows = await this.prisma.order.findMany({
+      where: { kitchenId: kitchen.id, status: OrderStatus.SCHEDULED },
+      select: KITCHEN_ORDER_SELECT,
+      orderBy: [{ scheduledFor: 'asc' }, { createdAt: 'asc' }],
+      take: 200,
+    });
+    return rows.map((row) => this.toCard(row));
+  }
+
   async findOne(accountId: string, orderId: string) {
     const kitchen = await this.requireKitchen(accountId);
     const order = await this.prisma.order.findUnique({
@@ -145,6 +160,10 @@ export class KitchenOrdersService {
       paymentStatus: order.paymentStatus,
       paymentMethod: order.paymentMethod,
       totalAmount: order.totalAmount,
+      /** Passes 100% to the kitchen (no commission); included in totalAmount. */
+      tipAmount: order.tipAmount,
+      slotType: order.slotType,
+      scheduledFor: order.scheduledFor,
       customer: {
         name: order.user.fullName ?? address?.receiverName ?? 'FreshBhoj customer',
         phone: address?.receiverPhone ?? order.user.phone,

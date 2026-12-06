@@ -214,7 +214,7 @@ remember to "send" one. The only stored state is `User.notificationsReadAt`.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| GET | `/customer/notifications?category=&page=&limit=` | ✅ | Newest first. `category`: `ORDER` · `SUBSCRIPTION` · `WALLET`. Returns `{ items, meta, unreadCount }`. |
+| GET | `/customer/notifications?category=&page=&limit=` | ✅ | Newest first. `category`: `ORDER` · `SUBSCRIPTION` · `WALLET` · `BROADCAST` (admin offers/news; `data.deepLink`). Returns `{ items, meta, unreadCount }`. |
 | GET | `/customer/notifications/unread-count` | ✅ | Badge count. |
 | POST | `/customer/notifications/read-all` | ✅ | Mark everything read. |
 

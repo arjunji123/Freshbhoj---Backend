@@ -1,18 +1,19 @@
 import { Body, Controller, Get, Param, Post, Query, Res } from '@nestjs/common';
-import { AdminOnly, AuditAction } from '../core/admin.decorators';
+import { AdminOnly, AdminPerm, AuditAction } from '../core/admin.decorators';
 import { ApiAdminList, CSV_MAX_ROWS, csvResponse } from '../common';
 import {
   AdminPaymentsService, PAYOUT_SORT, TXN_SORT, WITHDRAWAL_SORT,
 } from './admin-payments.service';
 import {
   ApproveWithdrawalDto, ListAdminPayoutsQuery, ListAdminWithdrawalsQuery, ListCustomerTransactionsQuery,
-  ListKitchenTransactionsQuery, MarkPayoutPaidDto, PaymentsRangeQuery, RejectDto,
+  ListKitchenTransactionsQuery, MarkPayoutPaidDto, PaymentsRangeQuery, RejectDto, PayoutBatchQuery,
 } from './admin-payments.dto';
+import { PayoutBatchService } from '../../kitchen/portal/payouts/payout-batch.service';
 
-@AdminOnly('Payments')
+@AdminOnly('Payments', 'payments')
 @Controller('admin/payments')
 export class AdminPaymentsController {
-  constructor(private readonly service: AdminPaymentsService) {}
+  constructor(private readonly service: AdminPaymentsService, private readonly batches: PayoutBatchService) {}
 
   // ── transactions ──
   @Get('customer-transactions') @ApiAdminList({ sort: TXN_SORT, csv: true })
@@ -76,16 +77,22 @@ export class AdminPaymentsController {
     return this.service.listPayouts(q);
   }
 
+  @Get('payout-batches/preview')
+  payoutBatchPreview(@Query() q: PayoutBatchQuery) { return this.batches.run({ weekOf: q.week ? new Date(q.week) : undefined, dryRun: true }); }
+
+  @Post('payout-batches/run') @AdminPerm('payments:money') @AuditAction('payout.batch.run', 'Payout')
+  payoutBatchRun(@Body() dto: PayoutBatchQuery) { return this.batches.run({ weekOf: dto.week ? new Date(dto.week) : undefined }); }
+
   @Get('payouts/:id')
   payoutDetail(@Param('id') id: string) { return this.service.payoutDetail(id); }
 
-  @Post('payouts/:id/process') @AuditAction('payout.process', 'Payout')
+  @Post('payouts/:id/process') @AdminPerm('payments:money') @AuditAction('payout.process', 'Payout')
   processPayout(@Param('id') id: string) { return this.service.processPayout(id); }
 
-  @Post('payouts/:id/mark-paid') @AuditAction('payout.mark-paid', 'Payout')
+  @Post('payouts/:id/mark-paid') @AdminPerm('payments:money') @AuditAction('payout.mark-paid', 'Payout')
   markPayoutPaid(@Param('id') id: string, @Body() dto: MarkPayoutPaidDto) { return this.service.markPayoutPaid(id, dto.utr); }
 
-  @Post('payouts/:id/reject') @AuditAction('payout.reject', 'Payout')
+  @Post('payouts/:id/reject') @AdminPerm('payments:money') @AuditAction('payout.reject', 'Payout')
   rejectPayout(@Param('id') id: string, @Body() dto: RejectDto) { return this.service.rejectPayout(id, dto.reason); }
 
   // ── customer wallet withdrawals ──
@@ -108,12 +115,12 @@ export class AdminPaymentsController {
   @Get('withdrawals/:id')
   withdrawalDetail(@Param('id') id: string) { return this.service.withdrawalDetail(id); }
 
-  @Post('withdrawals/:id/approve') @AuditAction('withdrawal.approve.request', 'Withdrawal')
+  @Post('withdrawals/:id/approve') @AdminPerm('payments:money') @AuditAction('withdrawal.approve.request', 'Withdrawal')
   approveWithdrawal(@Param('id') id: string, @Body() dto: ApproveWithdrawalDto) { return this.service.approveWithdrawal(id, dto.note); }
 
-  @Post('withdrawals/:id/mark-paid') @AuditAction('withdrawal.mark-paid.request', 'Withdrawal')
+  @Post('withdrawals/:id/mark-paid') @AdminPerm('payments:money') @AuditAction('withdrawal.mark-paid.request', 'Withdrawal')
   markWithdrawalPaid(@Param('id') id: string, @Body() dto: MarkPayoutPaidDto) { return this.service.markWithdrawalPaid(id, dto.utr, dto.note); }
 
-  @Post('withdrawals/:id/reject') @AuditAction('withdrawal.reject.request', 'Withdrawal')
+  @Post('withdrawals/:id/reject') @AdminPerm('payments:money') @AuditAction('withdrawal.reject.request', 'Withdrawal')
   rejectWithdrawal(@Param('id') id: string, @Body() dto: RejectDto) { return this.service.rejectWithdrawal(id, dto.reason); }
 }

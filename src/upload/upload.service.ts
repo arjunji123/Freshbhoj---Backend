@@ -59,7 +59,7 @@ export class UploadService {
   ): Promise<string> {
     assertFileContentMatches(file);
     const ext = path.extname(file.originalname).toLowerCase();
-    const key = `users/profile-images/${userId}/${uuidv4()}${ext}`;
+    const key = UploadService.profileKey(userId, ext);
 
     return this.uploadFile(file.buffer, key, file.mimetype);
   }
@@ -75,11 +75,46 @@ export class UploadService {
   ): Promise<string> {
     assertFileContentMatches(file);
     const ext = path.extname(file.originalname).toLowerCase();
-    const folder = purpose.toLowerCase().replace(/_/g, '-');
-    const key = `kitchens/${accountId}/${folder}/${uuidv4()}${ext}`;
+    const key = UploadService.kitchenKey(accountId, purpose, ext);
 
     // Identity / licence documents are private: never makePublic, read via signed URL.
     return this.uploadFile(file.buffer, key, file.mimetype, PRIVATE_PURPOSES.has(purpose));
+  }
+
+  /** Storage key layouts - the ONE place both the multipart path and signed direct uploads build keys. */
+  static profileKey(userId: string, ext = ''): string {
+    return `users/profile-images/${userId}/${uuidv4()}${ext}`;
+  }
+  static kitchenKey(accountId: string, purpose: string, ext = ''): string {
+    return `kitchens/${accountId}/${UploadService.purposeFolder(purpose)}/${uuidv4()}${ext}`;
+  }
+  static kitchenOrProfileKey(owner: { type: 'USER' | 'KITCHEN'; id: string }, purpose: string, ext = ''): string {
+    return owner.type === 'USER' ? UploadService.profileKey(owner.id, ext) : UploadService.kitchenKey(owner.id, purpose, ext);
+  }
+  static purposeFolder(purpose: string): string {
+    return purpose.toLowerCase().replace(/_/g, '-');
+  }
+
+  /** True when direct-to-Cloudinary uploads are possible (otherwise clients fall back to multipart). */
+  get directUploadAvailable(): boolean {
+    return this.cloudinaryOn;
+  }
+  get cloudinaryRoot(): string {
+    return this.rootFolder;
+  }
+  get cloudinaryCloudName(): string {
+    return this.cloudName;
+  }
+  get cloudinaryApiKey(): string {
+    return cloudinary.config().api_key as string;
+  }
+
+  /** Applies the same delivery transformation as a server-side upload (f_auto/q_auto for public media). */
+  finalizeCloudinaryUrl(secureUrl: string, resourceType: 'image' | 'video' | 'raw', isPrivate: boolean): string {
+    if (!isPrivate && resourceType !== 'raw') {
+      return secureUrl.replace('/upload/', resourceType === 'image' ? '/upload/f_auto,q_auto/' : '/upload/q_auto/');
+    }
+    return secureUrl;
   }
 
   /** True for upload purposes whose files must never be publicly readable. */
@@ -233,6 +268,12 @@ export class UploadService {
     return { resourceType, type, publicId, format };
   }
 
+  /** Cloudinary public id (incl. environment root) of one of our asset URLs, or null. */
+  cloudinaryPublicIdOf(url: string): string | null {
+    if (!this.cloudinaryOn) return null;
+    return this.parseCloudinaryUrl(url)?.publicId ?? null;
+  }
+
   /** Key without the environment root folder, e.g. `kitchens/<id>/document/<uuid>`. */
   private logicalKey(url: string): string | null {
     if (this.cloudinaryOn) {
@@ -272,11 +313,8 @@ export class UploadService {
         );
         stream.end(buffer);
       });
-      let url: string = result.secure_url;
       // Public media: let Cloudinary pick the best format/quality per device (cuts bandwidth a lot).
-      if (!isPrivate && resourceType !== 'raw') {
-        url = url.replace('/upload/', resourceType === 'image' ? '/upload/f_auto,q_auto/' : '/upload/q_auto/');
-      }
+      const url = this.finalizeCloudinaryUrl(result.secure_url, resourceType, isPrivate);
       this.logger.log(`File uploaded to Cloudinary: ${result.public_id}`);
       return url;
     } catch (error) {

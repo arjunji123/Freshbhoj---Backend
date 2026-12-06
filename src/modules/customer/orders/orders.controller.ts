@@ -17,6 +17,7 @@ import {
   ConfirmPaymentDto,
   OrderHistoryQueryDto,
   PlaceOrderDto,
+  ScheduleSlotsQueryDto,
 } from './dto/orders.dto';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import {
@@ -72,6 +73,16 @@ export class OrdersController {
   @ApiOperation({ summary: 'Daily Bhoj Fit ordering streak (IST days)' })
   async fitStreak(@CurrentUser() user: User) {
     return { message: 'Streak fetched', data: await this.ordersService.fitStreak(user.id) };
+  }
+
+  @Get('schedule-slots')
+  @ApiOperation({
+    summary: 'Delivery-later slot grid for a kitchen',
+    description: 'IST days and 30-minute slots that pass the same validation as placement: kitchen hours (incl. overnight and holiday closures), min lead (prep time + buffer) and max days ahead.',
+  })
+  @ApiEnvelopeError(404, 'Kitchen not found')
+  async scheduleSlots(@Query() query: ScheduleSlotsQueryDto) {
+    return { message: 'Slots fetched', data: await this.ordersService.getScheduleSlots(query.kitchenId) };
   }
 
   @Get(':id')

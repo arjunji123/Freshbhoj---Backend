@@ -1,8 +1,8 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { FoodType } from '@prisma/client';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { MEAL_DETAIL_SELECT, toMealDetail } from '../../../discovery/meals/meals.selectors';
-import { UpdateMealDto, UpsertMealDto } from './dto/kitchen-menu.dto';
+import { BULK_AMOUNT_MAX, BULK_PERCENT_MAX, BULK_PERCENT_MIN, BulkMenuActionDto, UpdateMealDto, UpsertMealDto } from './dto/kitchen-menu.dto';
 import { OnboardingService } from '../../onboarding/onboarding.service';
 
 /**
@@ -199,6 +199,76 @@ export class KitchenMenuService {
       select: { id: true, isAvailable: true },
     });
     return updated;
+  }
+
+  /**
+   * Atomic bulk edit. Ownership of EVERY id is verified up front (one foreign/unknown id fails the whole
+   * request, no partial writes), then the change is applied in a single transaction.
+   */
+  async bulk(accountId: string, dto: BulkMenuActionDto) {
+    const kitchen = await this.requireKitchen(accountId);
+    const meals = await this.prisma.meal.findMany({
+      where: { id: { in: dto.ids } },
+      select: { id: true, name: true, kitchenId: true, price: true, mrp: true, isAvailable: true, calories: true, proteinG: true },
+    });
+    if (meals.length !== dto.ids.length) throw new NotFoundException('One or more dishes were not found');
+    if (meals.some((m) => m.kitchenId !== kitchen.id)) throw new ForbiddenException('One or more dishes do not belong to your kitchen');
+    const preview = dto.preview === true;
+
+    if (dto.action === 'SET_AVAILABILITY') {
+      if (dto.isAvailable) {
+        const blocked = meals.filter((m) => m.calories == null || m.proteinG == null).map((m) => m.name);
+        if (blocked.length) throw new BadRequestException(`Add calories and protein before making these available: ${blocked.slice(0, 5).join(', ')}${blocked.length > 5 ? '...' : ''}`);
+      }
+      const changing = meals.filter((m) => m.isAvailable !== dto.isAvailable);
+      if (!preview && changing.length) {
+        await this.prisma.meal.updateMany({ where: { id: { in: changing.map((m) => m.id) }, kitchenId: kitchen.id }, data: { isAvailable: dto.isAvailable } });
+      }
+      return { action: dto.action, preview, affected: changing.length, unchanged: meals.length - changing.length, items: meals.map((m) => ({ id: m.id, name: m.name, from: m.isAvailable, to: dto.isAvailable })) };
+    }
+
+    if (dto.action === 'CHANGE_PRICE') {
+      const value = dto.priceValue as number;
+      if (dto.priceMode === 'PERCENT' && (value < BULK_PERCENT_MIN || value > BULK_PERCENT_MAX)) {
+        throw new BadRequestException(`Percent change must be between ${BULK_PERCENT_MIN}% and +${BULK_PERCENT_MAX}%`);
+      }
+      if (dto.priceMode === 'AMOUNT' && Math.abs(value) > BULK_AMOUNT_MAX) {
+        throw new BadRequestException(`Amount change must be within ±₹${BULK_AMOUNT_MAX}`);
+      }
+      if (value === 0) throw new BadRequestException('Enter a change other than 0');
+      const items = meals.map((m) => {
+        const raw = dto.priceMode === 'PERCENT' ? m.price * (1 + value / 100) : m.price + value;
+        const to = Math.round(raw);
+        return { id: m.id, name: m.name, from: m.price, to, mrp: m.mrp, mrpRemoved: m.mrp != null && m.mrp < to };
+      });
+      const bad = items.filter((i) => i.to < 1 || i.to > 100000);
+      if (bad.length) {
+        throw new BadRequestException(`New price must stay between ₹1 and ₹100000 (check: ${bad.slice(0, 5).map((b) => b.name).join(', ')})`);
+      }
+      const changing = items.filter((i) => i.to !== i.from);
+      if (!preview && changing.length) {
+        await this.prisma.$transaction(
+          changing.map((i) =>
+            this.prisma.meal.update({ where: { id: i.id }, data: { price: i.to, ...(i.mrpRemoved && { mrp: null }) } }),
+          ),
+        );
+      }
+      return { action: dto.action, preview, affected: changing.length, unchanged: items.length - changing.length, items };
+    }
+
+    // DELETE
+    if (!preview && dto.confirm !== true) throw new BadRequestException('Deleting dishes is permanent: send confirm: true');
+    if (!preview) {
+      try {
+        await this.prisma.meal.deleteMany({ where: { id: { in: dto.ids }, kitchenId: kitchen.id } });
+      } catch (e) {
+        if ((e as { code?: string })?.code === 'P2003') {
+          throw new ConflictException('Some of these dishes are used by an active subscription delivery. Pause them instead of deleting.');
+        }
+        throw e;
+      }
+    }
+    return { action: dto.action, preview, affected: meals.length, unchanged: 0, items: meals.map((m) => ({ id: m.id, name: m.name })) };
   }
 
   async remove(accountId: string, mealId: string) {

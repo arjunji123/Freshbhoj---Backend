@@ -92,6 +92,9 @@ export class OrderPricingDto {
   @ApiProperty({ example: 50, description: 'The coins\' share of `discount` (1 coin = ₹1)' })
   coinDiscount: number;
 
+  @ApiProperty({ example: 20, description: 'Optional tip, included in totalAmount (not taxed, not discounted)' })
+  tipAmount: number;
+
   @ApiProperty({ example: 428 })
   totalAmount: number;
 
