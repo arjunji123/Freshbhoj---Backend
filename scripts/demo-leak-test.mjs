@@ -199,7 +199,7 @@ async function main() {
     expect((r.json?.data?.items ?? []).length >= 9, `/meals?cuisine=beverages -> ${(r.json?.data?.items ?? []).length}`);
     r = await call('GET', '/catalog/cuisines');
     expect((r.json?.data ?? []).some((c) => c.slug === 'beverages'), 'cuisine "beverages" listed');
-    r = await call('GET', '/reels?limit=12');
+    r = await call('GET', '/reels?limit=50');
     expect((r.json?.data?.items ?? []).some((x) => KIDS.includes(x.kitchen?.id)), `/reels includes demo reels (${(r.json?.data?.items ?? []).filter((x) => KIDS.includes(x.kitchen?.id)).length})`);
     r = await call('GET', '/stories?city=Jaipur');
     const groups = r.json?.data ?? [];

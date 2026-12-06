@@ -11,6 +11,7 @@ import {
 import {
   AdminCancelOrderDto, AdminOrderNoteDto, AdminOrderStatusDto, AdminRefundDto, ListAdminOrdersQuery,
 } from './admin-orders.dto';
+import { revenueOf } from '../../../common/utils/revenue';
 
 export const ORDER_SORT: Record<string, string> = {
   placedAt: 'placedAt', createdAt: 'createdAt', totalAmount: 'totalAmount', status: 'status',
@@ -115,11 +116,11 @@ export class AdminOrdersService {
       this.prisma.order.groupBy({ by: ['status'], _count: { _all: true } }),
       this.prisma.order.aggregate({
         where: { placedAt: todayRange, status: { not: OrderStatus.PENDING_PAYMENT } },
-        _count: { _all: true }, _sum: { totalAmount: true, discount: true },
+        _count: { _all: true }, _sum: { totalAmount: true, tipAmount: true, discount: true },
       }),
       this.prisma.order.aggregate({
         where: { status: OrderStatus.DELIVERED, deliveredAt: todayRange },
-        _count: { _all: true }, _sum: { totalAmount: true },
+        _count: { _all: true }, _sum: { totalAmount: true, tipAmount: true },
       }),
       this.prisma.order.count({ where: { status: OrderStatus.CANCELLED, cancelledAt: todayRange } }),
     ]);
@@ -131,10 +132,12 @@ export class AdminOrdersService {
       today: {
         date: today,
         placedOrders: placedToday._count._all,
-        placedValue: placedToday._sum.totalAmount ?? 0,
+        placedValue: revenueOf(placedToday._sum),
+        placedTips: placedToday._sum.tipAmount ?? 0,
         discountsGiven: placedToday._sum.discount ?? 0,
         deliveredOrders: deliveredToday._count._all,
-        deliveredValue: deliveredToday._sum.totalAmount ?? 0,
+        deliveredValue: revenueOf(deliveredToday._sum),
+        deliveredTips: deliveredToday._sum.tipAmount ?? 0,
         cancelledOrders: cancelledToday,
       },
     };

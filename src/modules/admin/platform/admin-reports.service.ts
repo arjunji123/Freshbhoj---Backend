@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { sumNetSql } from '../../../common/utils/commission';
+import { revenueSql, tipSql } from '../../../common/utils/revenue';
 import { AdminBadRequest, CSV_MAX_ROWS, CsvColumn, addDaysYmd, istDayStart, istTodayYmd } from '../common';
 
 export const REPORT_TYPES = [
@@ -22,13 +23,13 @@ export interface ReportDef {
 const col = (header: string, key: string): CsvColumn<any> & { key: string } => ({ header, key, value: (r) => r[key] });
 
 export const REPORT_DEFS: Record<ReportType, ReportDef> = {
-  sales: { title: 'Sales / GMV by day', columns: [col('Date', 'date'), col('Orders', 'orders'), col('GMV (Rs)', 'gmv'), col('Items subtotal (Rs)', 'itemsTotal'), col('Discounts (Rs)', 'discount'), col('GST (Rs)', 'taxes'), col('Delivery fees (Rs)', 'deliveryFee')] },
-  'orders-by-status': { title: 'Orders by status', columns: [col('Status', 'status'), col('Orders', 'orders'), col('Value (Rs)', 'value')] },
+  sales: { title: 'Sales / GMV by day (GMV excludes tips)', columns: [col('Date', 'date'), col('Orders', 'orders'), col('GMV (Rs)', 'gmv'), col('Tips (pass-through to kitchens) (Rs)', 'tips'), col('Items subtotal (Rs)', 'itemsTotal'), col('Discounts (Rs)', 'discount'), col('GST (Rs)', 'taxes'), col('Delivery fees (Rs)', 'deliveryFee')] },
+  'orders-by-status': { title: 'Orders by status', columns: [col('Status', 'status'), col('Orders', 'orders'), col('Value (Rs)', 'value'), col('Tips (Rs)', 'tips')] },
   commission: { title: 'Commission by kitchen (delivered orders)', columns: [col('Kitchen', 'kitchen'), col('City', 'city'), col('Delivered orders', 'orders'), col('Commission base (Rs)', 'base'), col('Commission earned (Rs)', 'commission'), col('Kitchen net (Rs)', 'kitchenNet')] },
   refunds: { title: 'Wallet refunds', columns: [col('Date', 'date'), col('Order', 'orderNumber'), col('Kitchen', 'kitchen'), col('Amount (Rs)', 'amount'), col('Note', 'note')] },
   payouts: { title: 'Kitchen payouts', columns: [col('Requested', 'requestedAt'), col('Kitchen', 'kitchen'), col('City', 'city'), col('Status', 'status'), col('Amount (Rs)', 'amount'), col('Paid at', 'paidAt'), col('Reference', 'transferRef')] },
   signups: { title: 'New users and kitchens by day', columns: [col('Date', 'date'), col('New users', 'users'), col('New kitchens', 'kitchens')] },
-  'top-kitchens': { title: 'Top kitchens by GMV', columns: [col('Kitchen', 'kitchen'), col('City', 'city'), col('Orders', 'orders'), col('GMV (Rs)', 'gmv')] },
+  'top-kitchens': { title: 'Top kitchens by GMV', columns: [col('Kitchen', 'kitchen'), col('City', 'city'), col('Orders', 'orders'), col('GMV (Rs)', 'gmv'), col('Tips (Rs)', 'tips')] },
   'top-dishes': { title: 'Top dishes by revenue', columns: [col('Dish', 'dish'), col('Kitchen', 'kitchen'), col('Units sold', 'units'), col('Revenue (Rs)', 'revenue')] },
 };
 
@@ -63,21 +64,21 @@ export class AdminReportsService {
     switch (type) {
       case 'sales': {
         const r = await this.prisma.$queryRaw<any[]>`
-          SELECT ${IST_DAY('o."createdAt"')} AS date, COUNT(*)::int AS orders, COALESCE(SUM(o."totalAmount"),0)::bigint AS gmv,
-                 COALESCE(SUM(o."itemsTotal"),0)::bigint AS "itemsTotal", COALESCE(SUM(o."discount"),0)::bigint AS discount,
+          SELECT ${IST_DAY('o."createdAt"')} AS date, COUNT(*)::int AS orders, COALESCE(SUM(${revenueSql('o')}),0)::bigint AS gmv,
+                 COALESCE(SUM(${tipSql('o')}),0)::bigint AS tips, COALESCE(SUM(o."itemsTotal"),0)::bigint AS "itemsTotal", COALESCE(SUM(o."discount"),0)::bigint AS discount,
                  COALESCE(SUM(o."taxes"),0)::bigint AS taxes, COALESCE(SUM(o."deliveryFee"),0)::bigint AS "deliveryFee"
           FROM "orders" o JOIN "kitchens" k ON k."id" = o."kitchenId"
           WHERE ${REVENUE} AND o."createdAt" >= ${f.gte} AND o."createdAt" < ${f.lt} ${city}
           GROUP BY 1 ORDER BY 1 LIMIT ${lim}`;
-        return r.map((x) => ({ ...x, gmv: n(x.gmv), itemsTotal: n(x.itemsTotal), discount: n(x.discount), taxes: n(x.taxes), deliveryFee: n(x.deliveryFee) }));
+        return r.map((x) => ({ ...x, gmv: n(x.gmv), tips: n(x.tips), itemsTotal: n(x.itemsTotal), discount: n(x.discount), taxes: n(x.taxes), deliveryFee: n(x.deliveryFee) }));
       }
       case 'orders-by-status': {
         const r = await this.prisma.$queryRaw<any[]>`
-          SELECT o."status"::text AS status, COUNT(*)::int AS orders, COALESCE(SUM(o."totalAmount"),0)::bigint AS value
+          SELECT o."status"::text AS status, COUNT(*)::int AS orders, COALESCE(SUM(${revenueSql('o')}),0)::bigint AS value, COALESCE(SUM(${tipSql('o')}),0)::bigint AS tips
           FROM "orders" o JOIN "kitchens" k ON k."id" = o."kitchenId"
           WHERE o."createdAt" >= ${f.gte} AND o."createdAt" < ${f.lt} ${city}
           GROUP BY 1 ORDER BY orders DESC LIMIT ${lim}`;
-        return r.map((x) => ({ ...x, value: n(x.value) }));
+        return r.map((x) => ({ ...x, value: n(x.value), tips: n(x.tips) }));
       }
       case 'commission': {
         const r = await this.prisma.$queryRaw<any[]>`
@@ -122,11 +123,11 @@ export class AdminReportsService {
       }
       case 'top-kitchens': {
         const r = await this.prisma.$queryRaw<any[]>`
-          SELECT k."name" AS kitchen, k."city" AS city, COUNT(*)::int AS orders, COALESCE(SUM(o."totalAmount"),0)::bigint AS gmv
+          SELECT k."name" AS kitchen, k."city" AS city, COUNT(*)::int AS orders, COALESCE(SUM(${revenueSql('o')}),0)::bigint AS gmv, COALESCE(SUM(${tipSql('o')}),0)::bigint AS tips
           FROM "orders" o JOIN "kitchens" k ON k."id" = o."kitchenId"
           WHERE ${REVENUE} AND o."createdAt" >= ${f.gte} AND o."createdAt" < ${f.lt} ${city}
           GROUP BY k."id", k."name", k."city" ORDER BY gmv DESC, orders DESC LIMIT ${lim}`;
-        return r.map((x) => ({ ...x, gmv: n(x.gmv) }));
+        return r.map((x) => ({ ...x, gmv: n(x.gmv), tips: n(x.tips) }));
       }
       case 'top-dishes': {
         const r = await this.prisma.$queryRaw<any[]>`
@@ -157,7 +158,7 @@ export class AdminReportsService {
     const city = this.cityIs(f);
     const [sales, byStatus, commission, refunds, owed, payouts, users, kitchens, topK, topD] = await Promise.all([
       this.prisma.$queryRaw<any[]>`
-        SELECT COUNT(*)::int AS orders, COALESCE(SUM(o."totalAmount"),0)::bigint AS gmv FROM "orders" o JOIN "kitchens" k ON k."id" = o."kitchenId"
+        SELECT COUNT(*)::int AS orders, COALESCE(SUM(${revenueSql('o')}),0)::bigint AS gmv, COALESCE(SUM(${tipSql('o')}),0)::bigint AS tips FROM "orders" o JOIN "kitchens" k ON k."id" = o."kitchenId"
         WHERE ${REVENUE} AND o."createdAt" >= ${f.gte} AND o."createdAt" < ${f.lt} ${city}`,
       this.rows('orders-by-status', f, 20),
       this.prisma.$queryRaw<any[]>`
@@ -185,7 +186,7 @@ export class AdminReportsService {
     const base = n(commission[0].base);
     return {
       range: { from: f.fromY, to: f.toY }, city: f.city,
-      sales: { orders: sales[0].orders, gmv: n(sales[0].gmv) },
+      sales: { orders: sales[0].orders, gmv: n(sales[0].gmv), tips: n(sales[0].tips) },
       ordersByStatus: byStatus,
       commission: { deliveredOrders: commission[0].orders, base, earned: base - n(commission[0].net), kitchenNet: n(commission[0].net) },
       refunds: { walletCount: refunds[0].c, walletAmount: n(refunds[0].rs), owedCount: owed[0].c, owedAmount: n(owed[0].rs) },

@@ -114,3 +114,22 @@ W2F additions: Settings gains `orders.tipMaxRs`, `orders.scheduleMaxDays`, `orde
 - `admin/security` (owner and ADMIN only): `otp-logs` (phone masked to last 4; `POST otp-logs/:id/reveal-phone` is audited), `sessions` (customer + kitchen refresh tokens; no token values or hashes), `sessions/:type/:id/revoke`, `sessions/revoke-subject`, `sessions/force-logout-all` (`{scope, confirm:'LOGOUT ALL'}`). Refresh tokens rotate, so "last sign-in" is the row's `createdAt`.
 - `admin/ledger`: one UNION read model over customer wallet, coins and kitchen wallet; CSV capped at 10k. `admin/users/:id/wallet-transactions` and `/coin-transactions` back the user drawer.
 - Admin wallet/coin adjustments are stored as reason `ADMIN_ADJUSTMENT` with the admin's reason in `note` (never returned to customers). Customer clients must label `ADMIN_ADJUSTMENT` ("Adjustment by FreshBhoj"). Migrations: `20261216000000` adds the enum values (own migration, Postgres needs the commit), `20261216010000` adds notes, staff table, audit actor columns and backfills old customer-wallet adjustments (old coin adjustments cannot be recovered).
+
+## Revenue, GMV and tips (definitions)
+`Order.totalAmount` is what the customer pays and INCLUDES the optional tip (`Order.tipAmount`). A tip is a pass-through to the kitchen (never taxed, never commissioned), so it is NOT revenue. One shared helper (`common/utils/revenue.ts`) is used by every admin aggregate, report and CSV: never sum `totalAmount` for money KPIs.
+
+| Term | Definition |
+|---|---|
+| **Revenue / GMV** | `totalAmount - tipAmount` = items + delivery + GST - discounts (`revenueSql(alias)`, `revenueOf(row/_sum)`) |
+| **Tips (pass-through to kitchens)** | `tipAmount` of the same orders, excluding fully `REFUNDED` ones (`tipSql(alias)`); always its own KPI/column, never part of GMV |
+| **Commission** | `% x max(itemsTotal - discount, 0)` per order (`sumNetSql`), unchanged: tips, delivery and GST are outside the base; kitchen payout = net + tips (`payouts.service`) |
+| **Avg order value** | GMV / revenue-orders (no tip) |
+| **Cancellation %** | counts, unaffected |
+| **Refund KPIs** | dashboard `refundsRs` = revenue (no tip) of refunded orders; wallet refund credits (`payments.refunds.amount`, reports "Wallet refunds") are the real money returned and DO include the tip, a refund can never exceed `totalAmount`. A fully refunded order contributes 0 to Tips |
+| **COD collected** | cash really handed over (`totalAmount`, includes the tip); the tip is shown beside it (`cod.tips`) |
+| **Per kitchen / per user / per dish / leaderboards / coupon + ad + reel attribution** | revenue basis (no tip); dishes use `unitPrice x quantity` |
+
+Surfaces: dashboard `overview` (`gmvRs` without tip, new `tipsRs`), `timeseries gmv`, `top` (kitchens, customers), `breakdowns`, `recent` (`totalRs` without tip + `tipRs`); `payments/summary` (`gmv`, `tips`, per-day `revenue` + `tips`, per payment method `value` + `tips`), `payments/cod`; reports `sales`, `orders-by-status`, `top-kitchens` (+ `Tips` column), `summary.sales.tips`; orders `stats` (`placedValue`/`deliveredValue` without tips + `*Tips`) and the orders CSV (`Tip (pass-through to kitchen)`, `Total paid (incl. tip)`, `Revenue (excl. tip)`); kitchen drawer `orderStats.gmv/tips`, kitchens list/CSV `revenue`; user drawer `totalSpent` (no tip) + `totalTips`, users CSV. Regression tests: `test/admin-tips-revenue.e2e-spec.ts` (exact numbers with tipped, delivered, cancelled and refunded orders).
+
+## UI permissions (admin panel)
+The website mirrors the vocabulary in `Freshbhoj-website/lib/admin/permissions.ts` (`AdminPerm = "<resource>:<action>"`). A control declares its permission once (`<Button perm="content:write">`, `MenuItem.perm`, `<Can perm>`, `<Switch perm>`), nothing else decides. `e2e/specs/admin-role-ui.spec.ts` fails if a name used in the UI is not in `ADMIN_RESOURCES` / `ADMIN_ACTIONS` here, and checks every page and control per role against `/admin/auth/me`.

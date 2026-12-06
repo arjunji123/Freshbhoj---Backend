@@ -173,3 +173,6 @@ Review replies (own reviews only, one per review, length/profanity, hidden revie
 
 ## Admin roles, staff, BhojAI, security, ledger (`test/admin-rbac.e2e-spec.ts`)
 174 tests: boot-check unit tests, role matrix (29 routes x 5 roles), mutating-route sweeps for VIEWER/SUPPORT/FINANCE, staff lifecycle (code shown once, hash only, rotate/deactivate/delete take effect at once, owner not removable), per-account and per-IP lockout, audit actor + filters + CSV, `ADMIN_ADJUSTMENT` ledger notes (not leaked to customers), OTP-log masking/reveal, sessions revoke/force logout, BhojAI viewer. Needs `TEST_DATABASE_URL` pointing at a migrated scratch DB.
+
+## Tips are not revenue (`test/admin-tips-revenue.e2e-spec.ts`)
+Three orders with tips (delivered 30 and 50, cancelled 40) plus one fully refunded tipped order, asserted as before/after deltas on the shared test DB: dashboard overview (`gmvRs`, `tipsRs`, commission), gmv timeseries, kitchen leaderboard, payments summary/COD (`gmv`, `tips`, `collected` = cash incl. tip), reports (sales, orders-by-status, top-kitchens, summary, CSV header), orders stats + orders CSV (Tip / Total paid / Revenue columns), kitchen and user drawers (`gmv`, `totalSpent`, `avgOrderValue`). Revenue = `totalAmount - tipAmount` (`common/utils/revenue.ts`); the definitions are in the admin README.

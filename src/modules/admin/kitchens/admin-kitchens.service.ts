@@ -13,6 +13,7 @@ import {
   DeactivateKitchenDto, ListKitchensQuery, RejectKitchenDto, ReviewDocumentDto, SuspendKitchenDto,
   UpdateKitchenDto, UpdateOwnerDto, KITCHEN_SORT,
 } from './admin-kitchens.dto';
+import { revenueOf } from '../../../common/utils/revenue';
 
 const LIST_SELECT = {
   id: true, name: true, slug: true, username: true, logoUrl: true, city: true, locality: true,
@@ -78,9 +79,9 @@ export class AdminKitchensService {
     const rows = await this.prisma.order.groupBy({
       by: ['kitchenId'],
       where: { kitchenId: { in: ids }, status: OrderStatus.DELIVERED },
-      _sum: { totalAmount: true },
+      _sum: { totalAmount: true, tipAmount: true },
     });
-    return new Map(rows.map((r) => [r.kitchenId, num(r._sum.totalAmount)]));
+    return new Map(rows.map((r) => [r.kitchenId, revenueOf(r._sum)]));
   }
 
   private toRow(k: ListRow, revenue: Map<string, number>) {
@@ -190,14 +191,14 @@ export class AdminKitchensService {
 
     const since30 = new Date(Date.now() - 30 * 86_400_000);
     const [byStatus, last30, recentOrders, recentReviews, ratingDist, activeSubs, fssaiRequest, lastAction, closures] = await Promise.all([
-      this.prisma.order.groupBy({ by: ['status'], where: { kitchenId: id }, _count: { _all: true }, _sum: { totalAmount: true } }),
+      this.prisma.order.groupBy({ by: ['status'], where: { kitchenId: id }, _count: { _all: true }, _sum: { totalAmount: true, tipAmount: true } }),
       this.prisma.order.aggregate({
         where: { kitchenId: id, createdAt: { gte: since30 }, status: { not: 'CANCELLED' } },
-        _count: { _all: true }, _sum: { totalAmount: true },
+        _count: { _all: true }, _sum: { totalAmount: true, tipAmount: true },
       }),
       this.prisma.order.findMany({
         where: { kitchenId: id }, orderBy: { createdAt: 'desc' }, take: 10,
-        select: { id: true, orderNumber: true, status: true, paymentStatus: true, totalAmount: true, createdAt: true, user: { select: { id: true, fullName: true, phone: true } } },
+        select: { id: true, orderNumber: true, status: true, paymentStatus: true, totalAmount: true, tipAmount: true, createdAt: true, user: { select: { id: true, fullName: true, phone: true } } },
       }),
       this.prisma.review.findMany({
         where: { kitchenId: id }, orderBy: { createdAt: 'desc' }, take: 5,
@@ -217,7 +218,8 @@ export class AdminKitchensService {
 
     const st = (s: OrderStatus) => byStatus.find((r) => r.status === s);
     const delivered = st('DELIVERED');
-    const gmv = num(delivered?._sum.totalAmount);
+    const gmv = revenueOf(delivered?._sum ?? {});
+    const tips = num(delivered?._sum.tipAmount);
     const deliveredCount = delivered?._count._all ?? 0;
     const documents = await Promise.all(
       (kitchen.account?.documents ?? []).map(async (d) => ({
@@ -275,8 +277,9 @@ export class AdminKitchensService {
         cancelled: st('CANCELLED')?._count._all ?? 0,
         inProgress: byStatus.filter((r) => ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY'].includes(r.status)).reduce((s, r) => s + r._count._all, 0),
         gmv,
+        tips,
         avgOrderValue: deliveredCount ? Math.round(gmv / deliveredCount) : 0,
-        last30d: { orders: last30._count._all, gmv: num(last30._sum.totalAmount) },
+        last30d: { orders: last30._count._all, gmv: revenueOf(last30._sum), tips: num(last30._sum.tipAmount) },
         byStatus: Object.fromEntries(byStatus.map((r) => [r.status, r._count._all])),
       },
       ratingSummary: {

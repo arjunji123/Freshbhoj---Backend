@@ -13,6 +13,7 @@ import {
   AdminBadRequest, AdminListQueryDto, ApiAdminList, CSV_MAX_ROWS, buildOrderBy, csvResponse, dateRangeFilter, paginate,
 } from '../common';
 import { BoolQuery, ConfirmQuery, HideBody, ReasonBody, requireConfirm } from './content.shared';
+import { revenueOf, revenueSql } from '../../../common/utils/revenue';
 
 // ═════════════════════════════ REELS ═════════════════════════════
 export class ListReelsQuery extends AdminListQueryDto {
@@ -98,11 +99,11 @@ export class AdminReelsService {
     const [orders, saves] = await Promise.all([
       this.prisma.order.aggregate({
         where: { sourceReelId: id, status: { notIn: ['PENDING_PAYMENT', 'CANCELLED'] } },
-        _count: { _all: true }, _sum: { totalAmount: true },
+        _count: { _all: true }, _sum: { totalAmount: true, tipAmount: true },
       }),
       this.prisma.reelSave.count({ where: { reelId: id } }),
     ]);
-    return { ...this.shape(reel), saves, attributedOrders: orders._count._all, attributedRevenueRs: orders._sum.totalAmount ?? 0 };
+    return { ...this.shape(reel), saves, attributedOrders: orders._count._all, attributedRevenueRs: revenueOf(orders._sum) };
   }
 
   private async require(id: string) {

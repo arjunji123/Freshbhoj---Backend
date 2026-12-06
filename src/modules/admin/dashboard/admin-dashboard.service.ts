@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { getPlatformCommissionPercent, sumNetSql } from '../../../common/utils/commission';
+import { revenueSql, tipSql } from '../../../common/utils/revenue';
 import { DashRange, TimeseriesMetric, TopBy } from './dashboard.dto';
 
 const IST_OFFSET_MS = 330 * 60_000;
@@ -75,7 +76,8 @@ export class AdminDashboardService {
         SELECT
           count(*) FILTER (WHERE ${NOT_PENDING})::bigint AS orders,
           count(*) FILTER (WHERE ${REVENUE})::bigint AS revenue_orders,
-          COALESCE(sum("totalAmount") FILTER (WHERE ${REVENUE}), 0)::bigint AS gmv,
+          COALESCE(sum(${revenueSql()}) FILTER (WHERE ${REVENUE}), 0)::bigint AS gmv,
+          COALESCE(sum(${tipSql()}) FILTER (WHERE ${REVENUE}), 0)::bigint AS tips,
           count(*) FILTER (WHERE "status" = 'CANCELLED')::bigint AS cancelled
         FROM "orders" WHERE "createdAt" >= ${ts(start)} AND "createdAt" < ${ts(end)}`,
       this.prisma.$queryRaw<any[]>`
@@ -96,7 +98,7 @@ export class AdminDashboardService {
         + (SELECT COALESCE(sum("amountRs"),0) FROM "customer_wallet_transactions"
             WHERE "reason" = 'TOPUP' AND "type" = 'CREDIT' AND "createdAt" >= ${ts(start)} AND "createdAt" < ${ts(end)}) AS rs`,
       this.prisma.$queryRaw<any[]>`
-        SELECT count(*)::bigint AS c, COALESCE(sum("totalAmount"),0)::bigint AS rs FROM "orders"
+        SELECT count(*)::bigint AS c, COALESCE(sum(${revenueSql()}),0)::bigint AS rs FROM "orders"
         WHERE "paymentStatus" = 'REFUNDED' AND "cancelledAt" >= ${ts(start)} AND "cancelledAt" < ${ts(end)}`,
     ]);
     const o = orders[0];
@@ -106,6 +108,7 @@ export class AdminDashboardService {
     const orderCount = n(o.orders);
     return {
       gmvRs: gmv,
+      tipsRs: n(o.tips),
       orders: orderCount,
       deliveredOrders: n(delivered[0].delivered),
       cancellationRatePct: orderCount ? Math.round((n(o.cancelled) / orderCount) * 1000) / 10 : 0,
@@ -136,13 +139,14 @@ export class AdminDashboardService {
       commissionPercent: getPlatformCommissionPercent(),
       definitions: {
         orders: 'Orders created in the period, excluding unpaid PENDING_PAYMENT carts',
-        gmvRs: 'Sum of totalAmount of orders not PENDING_PAYMENT/CANCELLED, by creation time',
+        gmvRs: 'Revenue (GMV) = items + delivery + taxes - discounts, i.e. totalAmount WITHOUT the tip, of orders not PENDING_PAYMENT/CANCELLED, by creation time',
+        tipsRs: 'Tips (pass-through to kitchens): tipAmount of those orders, excluding fully refunded ones. Never part of revenue, GMV or commission',
         deliveredOrders: 'Orders DELIVERED with deliveredAt in the period',
         cancellationRatePct: 'CANCELLED / orders',
         activeUsers: 'Distinct customers who placed an order in the period',
         platformCommissionRs: 'Commission on (itemsTotal - discount) of orders delivered in the period (same rule as kitchen payouts)',
         walletTopupsRs: 'Customer + kitchen wallet TOPUP credits',
-        refundsRs: 'totalAmount of PAID orders cancelled and marked REFUNDED in the period',
+        refundsRs: 'Revenue (totalAmount without tip) of PAID orders cancelled and marked REFUNDED in the period',
       },
       kpis,
       attention,
@@ -188,7 +192,7 @@ export class AdminDashboardService {
           WHERE ${NOT_PENDING} AND "createdAt" >= ${ts(w.start)} AND "createdAt" < ${ts(w.end)} GROUP BY 1`;
       } else if (metric === 'gmv') {
         rows = await this.prisma.$queryRaw`
-          SELECT ${istDay('"createdAt"')} AS d, COALESCE(sum("totalAmount"),0)::bigint AS v FROM "orders"
+          SELECT ${istDay('"createdAt"')} AS d, COALESCE(sum(${revenueSql()}),0)::bigint AS v FROM "orders"
           WHERE ${REVENUE} AND "createdAt" >= ${ts(w.start)} AND "createdAt" < ${ts(w.end)} GROUP BY 1`;
       } else if (metric === 'users') {
         rows = await this.prisma.$queryRaw`
@@ -219,7 +223,7 @@ export class AdminDashboardService {
       let items: any[];
       if (by === 'kitchens') {
         const rows = await this.prisma.$queryRaw<any[]>`
-          SELECT k."id", k."name", k."city", count(*)::bigint AS orders, COALESCE(sum(o."totalAmount"),0)::bigint AS gmv,
+          SELECT k."id", k."name", k."city", count(*)::bigint AS orders, COALESCE(sum(${revenueSql('o')}),0)::bigint AS gmv,
                  count(*) FILTER (WHERE o."status"='DELIVERED')::bigint AS delivered
           FROM "orders" o JOIN "kitchens" k ON k."id" = o."kitchenId"
           WHERE ${win} GROUP BY k."id" ORDER BY gmv DESC, orders DESC LIMIT ${limit}`;
@@ -233,7 +237,7 @@ export class AdminDashboardService {
         items = rows.map((r) => ({ mealId: r.id, name: r.name, kitchen: r.kitchen, quantity: n(r.qty), orders: n(r.orders), revenueRs: n(r.revenue) }));
       } else {
         const rows = await this.prisma.$queryRaw<any[]>`
-          SELECT u."id", u."fullName", u."phone", u."city", count(*)::bigint AS orders, COALESCE(sum(o."totalAmount"),0)::bigint AS spend
+          SELECT u."id", u."fullName", u."phone", u."city", count(*)::bigint AS orders, COALESCE(sum(${revenueSql('o')}),0)::bigint AS spend
           FROM "orders" o JOIN "users" u ON u."id" = o."userId"
           WHERE ${win} GROUP BY u."id" ORDER BY spend DESC, orders DESC LIMIT ${limit}`;
         items = rows.map((r) => ({ id: r.id, name: r.fullName, phone: r.phone, city: r.city, orders: n(r.orders), spendRs: n(r.spend) }));
@@ -250,7 +254,7 @@ export class AdminDashboardService {
         orderBy: { createdAt: 'desc' },
         take: 10,
         select: {
-          id: true, orderNumber: true, status: true, totalAmount: true, paymentMethod: true, createdAt: true,
+          id: true, orderNumber: true, status: true, totalAmount: true, tipAmount: true, paymentMethod: true, createdAt: true,
           user: { select: { id: true, fullName: true } }, kitchen: { select: { id: true, name: true } },
         },
       }),
@@ -270,7 +274,7 @@ export class AdminDashboardService {
       }),
     ]);
     return {
-      orders: orders.map((o) => ({ ...o, totalRs: o.totalAmount, totalAmount: undefined })),
+      orders: orders.map((o) => ({ ...o, totalRs: o.totalAmount - o.tipAmount, tipRs: o.tipAmount, totalAmount: undefined, tipAmount: undefined })),
       signups,
       kitchenApplications: applications,
     };
@@ -283,8 +287,8 @@ export class AdminDashboardService {
       const win = Prisma.sql`o."createdAt" >= ${ts(w.start)} AND o."createdAt" < ${ts(w.end)} AND o."status" <> 'PENDING_PAYMENT'`;
       const [status, method, city, slot, growth] = await Promise.all([
         this.prisma.$queryRaw<any[]>`SELECT o."status"::text AS k, count(*)::bigint AS c FROM "orders" o WHERE ${win} GROUP BY 1 ORDER BY c DESC`,
-        this.prisma.$queryRaw<any[]>`SELECT o."paymentMethod"::text AS k, count(*)::bigint AS c, COALESCE(sum(o."totalAmount"),0)::bigint AS rs FROM "orders" o WHERE ${win} GROUP BY 1 ORDER BY c DESC`,
-        this.prisma.$queryRaw<any[]>`SELECT k."city" AS k, count(*)::bigint AS c, COALESCE(sum(o."totalAmount") FILTER (WHERE o."status" <> 'CANCELLED'),0)::bigint AS rs FROM "orders" o JOIN "kitchens" k ON k."id" = o."kitchenId" WHERE ${win} GROUP BY 1 ORDER BY c DESC`,
+        this.prisma.$queryRaw<any[]>`SELECT o."paymentMethod"::text AS k, count(*)::bigint AS c, COALESCE(sum(${revenueSql('o')}),0)::bigint AS rs FROM "orders" o WHERE ${win} GROUP BY 1 ORDER BY c DESC`,
+        this.prisma.$queryRaw<any[]>`SELECT k."city" AS k, count(*)::bigint AS c, COALESCE(sum(${revenueSql('o')}) FILTER (WHERE o."status" <> 'CANCELLED'),0)::bigint AS rs FROM "orders" o JOIN "kitchens" k ON k."id" = o."kitchenId" WHERE ${win} GROUP BY 1 ORDER BY c DESC`,
         this.prisma.$queryRaw<any[]>`
           SELECT s::text AS k, count(*)::bigint AS c FROM "orders" o
           JOIN "order_items" oi ON oi."orderId" = o."id" JOIN "meals" m ON m."id" = oi."mealId", unnest(m."slots") AS s

@@ -324,7 +324,16 @@ export class CartService {
   async ensureCart(userId: string): Promise<Cart> {
     // Upsert, not find-then-create — concurrent first requests would otherwise
     // hit the unique(userId) constraint and surface as a 500.
-    return this.prisma.cart.upsert({ where: { userId }, create: { userId }, update: {} });
+    try {
+      return await this.prisma.cart.upsert({ where: { userId }, create: { userId }, update: {} });
+    } catch (e) {
+      // Prisma's upsert can still lose the race (P2002): the cart exists then, so read it.
+      if ((e as { code?: string })?.code === 'P2002') {
+        const existing = await this.prisma.cart.findUnique({ where: { userId } });
+        if (existing) return existing;
+      }
+      throw e;
+    }
   }
 
   async getDetailedItems(userId: string): Promise<CartItemRow[]> {

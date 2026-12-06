@@ -14,6 +14,7 @@ import {
   dateRangeFilter, paginate,
 } from '../common';
 import { BoolQuery, ConfirmQuery, requireConfirm } from './content.shared';
+import { revenueOf, revenueSql } from '../../../common/utils/revenue';
 
 const n = (v: unknown) => (v == null ? 0 : Number(v));
 const upper = () => Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value));
@@ -84,7 +85,7 @@ export class AdminCouponsService {
     const rows = await this.prisma.$queryRaw<any[]>`
       SELECT "couponCode" AS code, count(*)::bigint AS redemptions,
              COALESCE(sum(GREATEST("discount" - "coinsRedeemed", 0)),0)::bigint AS discount,
-             count(DISTINCT "userId")::bigint AS users, COALESCE(sum("totalAmount"),0)::bigint AS revenue
+             count(DISTINCT "userId")::bigint AS users, COALESCE(sum(${revenueSql()}),0)::bigint AS revenue
       FROM "orders" WHERE "couponCode" IN (${Prisma.join(codes)}) AND "status" NOT IN ('CANCELLED','PENDING_PAYMENT')
       GROUP BY 1`;
     return new Map(rows.map((r) => [r.code, { redemptions: n(r.redemptions), discountGivenRs: n(r.discount), uniqueUsers: n(r.users), revenueRs: n(r.revenue) }]));
@@ -138,7 +139,7 @@ export class AdminCouponsService {
       this.prisma.order.findMany({
         where: { couponCode: c.code, status: { notIn: ['CANCELLED', 'PENDING_PAYMENT'] } },
         orderBy: { createdAt: 'desc' }, take: 10,
-        select: { id: true, orderNumber: true, totalAmount: true, discount: true, coinsRedeemed: true, createdAt: true, user: { select: { id: true, fullName: true } } },
+        select: { id: true, orderNumber: true, totalAmount: true, tipAmount: true, discount: true, coinsRedeemed: true, createdAt: true, user: { select: { id: true, fullName: true } } },
       }),
     ]);
     return { ...this.shape(c, usage.get(c.code)), recentOrders: recent };
@@ -518,7 +519,7 @@ export class AdminAdsService {
           sourceReelId: c.reelId, status: { notIn: ['PENDING_PAYMENT', 'CANCELLED'] },
           createdAt: { gte: c.createdAt, ...(c.endedAt ? { lt: c.endedAt } : {}) },
         },
-        _count: { _all: true }, _sum: { totalAmount: true },
+        _count: { _all: true }, _sum: { totalAmount: true, tipAmount: true },
       }),
       this.prisma.walletTransaction.findMany({ where: { referenceId: id }, orderBy: { createdAt: 'asc' }, select: { type: true, reason: true, amountRs: true, description: true, createdAt: true } }),
     ]);
@@ -528,7 +529,7 @@ export class AdminAdsService {
     return {
       ...c, kitchen, impressions, clicks, ctrPct: impressions ? Math.round((clicks / impressions) * 10000) / 100 : 0,
       totalBudgetRs: c.durationDays ? c.durationDays * c.dailyBudgetRs : null,
-      attributedOrders: orders._count._all, attributedRevenueRs: orders._sum.totalAmount ?? 0,
+      attributedOrders: orders._count._all, attributedRevenueRs: revenueOf(orders._sum),
       dailyStats: daily, walletTransactions: refunds,
     };
   }

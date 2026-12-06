@@ -43,7 +43,16 @@ export class SupportService {
   /** Preferences row is created lazily on first read. */
   async getNotificationPreferences(userId: string) {
     // upsert: concurrent first reads must not race into a unique-constraint 409
-    return this.prisma.notificationPreference.upsert({ where: { userId }, update: {}, create: { userId } });
+    try {
+      return await this.prisma.notificationPreference.upsert({ where: { userId }, update: {}, create: { userId } });
+    } catch (e) {
+      // Prisma's upsert can still lose the race (P2002) when two first reads arrive together: the row exists then.
+      if ((e as { code?: string })?.code === 'P2002') {
+        const existing = await this.prisma.notificationPreference.findUnique({ where: { userId } });
+        if (existing) return existing;
+      }
+      throw e;
+    }
   }
 
   async updateNotificationPreferences(userId: string, dto: UpdateNotificationPreferencesDto) {

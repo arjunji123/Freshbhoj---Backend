@@ -7,6 +7,7 @@ import { insensitive, rethrowUnique } from '../common/query-helpers';
 import { BanUserDto, CoinsAdjustDto, ListUsersQuery, UpdateUserDto, USER_SORT, WalletAdjustDto } from './admin-users.dto';
 import { ListUserLedgerQuery } from '../ledger/admin-ledger.dto';
 import { buildPageMeta } from '../../../common/dto/pagination.dto';
+import { revenueOf } from '../../../common/utils/revenue';
 
 const LIST_SELECT = {
   id: true, fullName: true, phone: true, email: true, profileImage: true, role: true, status: true, city: true,
@@ -40,9 +41,9 @@ export class AdminUsersService {
   private async spent(ids: string[]) {
     if (!ids.length) return new Map<string, number>();
     const rows = await this.prisma.order.groupBy({
-      by: ['userId'], where: { userId: { in: ids }, status: 'DELIVERED' }, _sum: { totalAmount: true },
+      by: ['userId'], where: { userId: { in: ids }, status: 'DELIVERED' }, _sum: { totalAmount: true, tipAmount: true },
     });
-    return new Map(rows.map((r) => [r.userId, r._sum.totalAmount ?? 0]));
+    return new Map(rows.map((r) => [r.userId, revenueOf(r._sum)]));
   }
 
   private toRow(u: Row, spent: Map<string, number>) {
@@ -118,10 +119,10 @@ export class AdminUsersService {
     if (!u) throw new NotFoundException(`User ${id} not found`);
 
     const [byStatus, recentOrders, walletTx, pendingWithdrawals, coinTx, subs, sessions, referred] = await Promise.all([
-      this.prisma.order.groupBy({ by: ['status'], where: { userId: id }, _count: { _all: true }, _sum: { totalAmount: true } }),
+      this.prisma.order.groupBy({ by: ['status'], where: { userId: id }, _count: { _all: true }, _sum: { totalAmount: true, tipAmount: true } }),
       this.prisma.order.findMany({
         where: { userId: id }, orderBy: { createdAt: 'desc' }, take: 10,
-        select: { id: true, orderNumber: true, status: true, paymentStatus: true, paymentMethod: true, totalAmount: true, createdAt: true, kitchen: { select: { id: true, name: true } } },
+        select: { id: true, orderNumber: true, status: true, paymentStatus: true, paymentMethod: true, totalAmount: true, tipAmount: true, createdAt: true, kitchen: { select: { id: true, name: true } } },
       }),
       u.wallet
         ? this.prisma.customerWalletTransaction.findMany({ where: { walletId: u.wallet.id }, orderBy: { createdAt: 'desc' }, take: 10 })
@@ -142,7 +143,8 @@ export class AdminUsersService {
     ]);
     const st = (s: OrderStatus) => byStatus.find((r) => r.status === s);
     const delivered = st('DELIVERED');
-    const totalSpent = delivered?._sum.totalAmount ?? 0;
+    const totalSpent = revenueOf(delivered?._sum ?? {});
+    const totalTips = delivered?._sum.tipAmount ?? 0;
 
     return {
       profile: {
@@ -156,7 +158,7 @@ export class AdminUsersService {
       orders: {
         total: u._count.orders, delivered: delivered?._count._all ?? 0, cancelled: st('CANCELLED')?._count._all ?? 0,
         inProgress: byStatus.filter((r) => ACTIVE_ORDER.includes(r.status)).reduce((s, r) => s + r._count._all, 0),
-        totalSpent, avgOrderValue: delivered?._count._all ? Math.round(totalSpent / delivered._count._all) : 0,
+        totalSpent, totalTips, avgOrderValue: delivered?._count._all ? Math.round(totalSpent / delivered._count._all) : 0,
         byStatus: Object.fromEntries(byStatus.map((r) => [r.status, r._count._all])),
         recent: recentOrders,
       },
