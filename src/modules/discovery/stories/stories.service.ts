@@ -15,6 +15,9 @@ import { getIstTodayDateOnly, isKitchenOpenNow } from '../../../common/utils/kit
  * Stories expire 24 hours after publishing, like every other stories product —
  * which is what makes "fresh made today" mean something.
  */
+/** Kitchens shown in the Home rail unless the client asks for fewer/more (max 60). */
+const STORIES_RAIL_DEFAULT = 30;
+
 @Injectable()
 export class StoriesService {
   constructor(
@@ -26,19 +29,33 @@ export class StoriesService {
    * Grouped by kitchen, because the rail shows one avatar per kitchen that then
    * opens into that kitchen's stories in sequence.
    */
-  async getCityFeed(city: string, userId?: string) {
+  async getCityFeed(city: string, userId?: string, maxKitchens = STORIES_RAIL_DEFAULT) {
     const now = new Date();
+    const where: Prisma.KitchenStoryWhereInput = {
+      city: { equals: city, mode: 'insensitive' },
+      isActive: true,
+      expiresAt: { gt: now },
+      kitchen: activeKitchenWhere(),
+    };
+    // Bound the rail BEFORE loading rows: the kitchens with the freshest stories, then only their stories.
+    const latest = await this.prisma.kitchenStory.groupBy({
+      by: ['kitchenId'],
+      where,
+      _max: { createdAt: true },
+      orderBy: { _max: { createdAt: 'desc' } },
+      take: Math.min(Math.max(maxKitchens, 1), 60),
+    });
+    if (!latest.length) return [];
+    return this.loadGroups({ ...where, kitchenId: { in: latest.map((l) => l.kitchenId) } }, userId, now);
+  }
+
+  private async loadGroups(where: Prisma.KitchenStoryWhereInput, userId: string | undefined, now: Date) {
     const todayIstDateOnly = getIstTodayDateOnly(now);
 
     const stories = await this.prisma.kitchenStory.findMany({
-      where: {
-        city: { equals: city, mode: 'insensitive' },
-        isActive: true,
-        expiresAt: { gt: now },
-        kitchen: activeKitchenWhere(),
-      },
+      where,
       orderBy: [{ createdAt: 'asc' }],
-      take: 500,
+      take: 400,
       select: {
         id: true,
         mediaType: true,
@@ -91,8 +108,8 @@ export class StoriesService {
       },
     });
 
-    const seen = await this.getSeenStoryIds(userId, stories.map((s) => s.id));
-    const liked = await this.getLikedStoryIds(userId, stories.map((s) => s.id));
+    const storyIds = stories.map((s) => s.id);
+    const [seen, liked] = await Promise.all([this.getSeenStoryIds(userId, storyIds), this.getLikedStoryIds(userId, storyIds)]);
 
     // Group into one entry per kitchen, preserving publish order within each.
     const byKitchen = new Map<string, any>();
@@ -168,8 +185,13 @@ export class StoriesService {
     });
     if (!kitchen) throw new NotFoundException('Kitchen not found');
 
-    const groups = await this.getCityFeed(kitchen.city, userId);
-    return groups.find((g) => g.kitchen.id === kitchenId) ?? { kitchen: null, items: [] };
+    const now = new Date();
+    const groups = await this.loadGroups(
+      { kitchenId, isActive: true, expiresAt: { gt: now }, kitchen: activeKitchenWhere() },
+      userId,
+      now,
+    );
+    return groups[0] ?? { kitchen: null, items: [] };
   }
 
   /** Marks a story seen for this viewer and bumps its view counter once. */

@@ -36,6 +36,11 @@ function amountWhere(q: { minAmount?: number; maxAmount?: number }, field: strin
   return { [field]: { ...(q.minAmount != null && { gte: q.minAmount }), ...(q.maxAmount != null && { lte: q.maxAmount }) } };
 }
 
+interface DeliveredDayRow {
+  d: string; orders: number; total: bigint; tip: bigint; discount: bigint; taxes: bigint; fees: bigint; items: bigint;
+  tips_adj: bigint; base: bigint; net: bigint;
+}
+
 @Injectable()
 export class AdminPaymentsService {
   constructor(
@@ -181,20 +186,27 @@ export class AdminPaymentsService {
   async summary(from?: string, to?: string) {
     const r = this.resolveRange(from, to);
     const range = { gte: r.gte, lt: r.lt };
-    const delivered = { status: OrderStatus.DELIVERED, deliveredAt: range };
+    // ONE scan of the delivered orders in range (grouped by IST day) feeds the totals, the commission figures, the
+    // day series AND the COD block. This used to be four separate scans of the same rows.
+    // Commission % per order: snapshot, else the kitchen override (joined once, not a per-row subquery), else platform value.
+    const netExpr = Prisma.sql`FLOOR(GREATEST(o."itemsTotal" - o."discount", 0) * (100 - COALESCE(o."commissionPercent", k."commissionPercentOverride", ${getPlatformCommissionPercent()}::numeric)) / 100)`;
 
     const [
-      deliveredAgg, baseRow, gross, refunds, refundedOrders, custTopups, kitchenTopups, liabilities,
-      kitchenLiab, payoutsPaid, payoutsPending, adBoost, adRefund, premium, series, cod,
+      rollup, gross, refunds, refundedOrders, custTopups, kitchenTopups, liabilities,
+      kitchenLiab, payoutsPaid, payoutsPending, adBoost, adRefund, premium,
     ] = await Promise.all([
-      this.prisma.order.aggregate({
-        where: delivered, _count: { _all: true },
-        _sum: { totalAmount: true, tipAmount: true, discount: true, taxes: true, deliveryFee: true, itemsTotal: true },
-      }),
-      this.prisma.$queryRaw<{ base: bigint | null; net: bigint | null; tips: bigint | null }[]>`
-        SELECT COALESCE(SUM(GREATEST("itemsTotal" - "discount", 0)), 0) AS base, ${sumNetSql('"orders"')} AS net,
-               COALESCE(SUM(${tipSql()}), 0) AS tips FROM "orders"
-        WHERE "status" = 'DELIVERED'::"OrderStatus" AND "deliveredAt" >= ${r.gte} AND "deliveredAt" < ${r.lt}`,
+      this.prisma.$queryRaw<DeliveredDayRow[]>`
+        SELECT to_char(((o."deliveredAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS d,
+               COUNT(*)::int AS orders,
+               COALESCE(SUM(o."totalAmount"), 0)::bigint AS total, COALESCE(SUM(o."tipAmount"), 0)::bigint AS tip,
+               COALESCE(SUM(o."discount"), 0)::bigint AS discount, COALESCE(SUM(o."taxes"), 0)::bigint AS taxes,
+               COALESCE(SUM(o."deliveryFee"), 0)::bigint AS fees, COALESCE(SUM(o."itemsTotal"), 0)::bigint AS items,
+               COALESCE(SUM(${tipSql('o')}), 0)::bigint AS tips_adj,
+               COALESCE(SUM(GREATEST(o."itemsTotal" - o."discount", 0)), 0)::bigint AS base,
+               COALESCE(SUM(${netExpr}), 0)::bigint AS net
+        FROM "orders" o LEFT JOIN "kitchens" k ON k."id" = o."kitchenId"
+        WHERE o."status" = 'DELIVERED'::"OrderStatus" AND o."deliveredAt" >= ${r.gte} AND o."deliveredAt" < ${r.lt}
+        GROUP BY 1 ORDER BY 1`,
       this.prisma.order.groupBy({
         by: ['paymentMethod'],
         where: { placedAt: range, status: { notIn: [OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELLED] } },
@@ -217,27 +229,31 @@ export class AdminPaymentsService {
       this.prisma.walletTransaction.aggregate({ where: { type: 'DEBIT', reason: 'AD_BOOST', createdAt: range }, _sum: { amountRs: true } }),
       this.prisma.walletTransaction.aggregate({ where: { type: 'CREDIT', reason: 'AD_REFUND', createdAt: range }, _sum: { amountRs: true } }),
       this.prisma.walletTransaction.aggregate({ where: { type: 'DEBIT', reason: 'PREMIUM_PLAN', createdAt: range }, _count: { _all: true }, _sum: { amountRs: true } }),
-      this.prisma.$queryRaw<{ d: string; orders: number; revenue: number; tips: number; base: bigint; net: bigint }[]>`
-        SELECT to_char((("deliveredAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS d,
-               COUNT(*)::int AS orders, COALESCE(SUM(${revenueSql()}), 0)::int AS revenue, COALESCE(SUM(${tipSql()}), 0)::int AS tips,
-               COALESCE(SUM(GREATEST("itemsTotal" - "discount", 0)), 0) AS base, ${sumNetSql('"orders"')} AS net
-        FROM "orders"
-        WHERE "status" = 'DELIVERED'::"OrderStatus" AND "deliveredAt" >= ${r.gte} AND "deliveredAt" < ${r.lt}
-        GROUP BY 1 ORDER BY 1`,
-      this.codSummary(range),
     ]);
+    const cod = await this.codSummary(range);
 
-    const base = Number(baseRow[0]?.base ?? 0);
-    const net = Number(baseRow[0]?.net ?? 0);
-    const tipsRow = Number(baseRow[0]?.tips ?? 0);
+    const sum = (f: (x: DeliveredDayRow) => bigint | number) => rollup.reduce((a, x) => a + Number(f(x)), 0);
+    const deliveredAgg = {
+      _count: { _all: sum((x) => x.orders) },
+      _sum: {
+        totalAmount: sum((x) => x.total), tipAmount: sum((x) => x.tip), discount: sum((x) => x.discount),
+        taxes: sum((x) => x.taxes), deliveryFee: sum((x) => x.fees), itemsTotal: sum((x) => x.items),
+      },
+    };
+    const base = sum((x) => x.base);
+    const net = sum((x) => x.net);
+    const tipsRow = sum((x) => x.tips_adj);
     const commission = base - net;
-    const byDay = new Map(series.map((s) => [s.d, s]));
+    const byDay = new Map(rollup.map((s) => [s.d, s]));
     const timeseries: { date: string; orders: number; revenue: number; tips: number; commission: number }[] = [];
     for (let i = 0; i < r.days; i++) {
       const d = addDaysYmd(r.fromY, i);
       const s = byDay.get(d);
       const b = Number(s?.base ?? 0);
-      timeseries.push({ date: d, orders: s?.orders ?? 0, revenue: s?.revenue ?? 0, tips: s?.tips ?? 0, commission: b - Number(s?.net ?? 0) });
+      timeseries.push({
+        date: d, orders: s?.orders ?? 0, revenue: s ? Number(s.total) - Number(s.tip) : 0,
+        tips: Number(s?.tips_adj ?? 0), commission: b - Number(s?.net ?? 0),
+      });
     }
     const adGross = adBoost._sum.amountRs ?? 0;
     const adBack = adRefund._sum.amountRs ?? 0;

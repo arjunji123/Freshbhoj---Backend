@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Param, Post, Query, Res } from '@nestjs/common';
+import { adminAgg } from '../../../common/cache/ttl-cache';
 import { AdminOnly, AdminPerm, AuditAction } from '../core/admin.decorators';
 import { ApiAdminList, CSV_MAX_ROWS, csvResponse } from '../common';
 import {
@@ -53,10 +54,10 @@ export class AdminPaymentsController {
 
   // ── summary / COD ──
   @Get('summary')
-  summary(@Query() q: PaymentsRangeQuery) { return this.service.summary(q.from, q.to); }
+  summary(@Query() q: PaymentsRangeQuery) { return adminAgg(`pay:summary:${q.from}:${q.to}`, () => this.service.summary(q.from, q.to)); }
 
   @Get('cod')
-  cod(@Query() q: PaymentsRangeQuery) { return this.service.cod(q.from, q.to); }
+  cod(@Query() q: PaymentsRangeQuery) { return adminAgg(`pay:cod:${q.from}:${q.to}`, () => this.service.cod(q.from, q.to)); }
 
   // ── payouts ──
   @Get('payouts') @ApiAdminList({ sort: PAYOUT_SORT, csv: true })

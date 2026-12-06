@@ -30,6 +30,7 @@ Default URL: `postgresql://apple@localhost:5432/freshbhoj_test?schema=public`; o
 | `npx jest -c test/jest-e2e.json test/orders` | One file | test DB |
 | `npm run test:leak` | Boots private servers on :4031 (demo OFF) and :4032 (demo ON), runs `scripts/demo-leak-test.mjs` against each | test DB |
 | `npm run test:smoke` | Boots a private server on :4033 and runs `scripts/smoke.mjs` + `scripts/smoke-partner.mjs` | test DB |
+| `npm run perf:api` | Latency / payload / query-count benchmark against a running backend on the scratch perf DB (see `docs/PERFORMANCE.md`) | `freshbhoj_perf` + `npm run perf:seed` |
 | `npm run test:types` | Type-checks `test/` (the root `tsc --noEmit` excludes it) | none |
 | `npm run test:all` | `test:e2e` then `test:leak` | test DB |
 
@@ -176,3 +177,12 @@ Review replies (own reviews only, one per review, length/profanity, hidden revie
 
 ## Tips are not revenue (`test/admin-tips-revenue.e2e-spec.ts`)
 Three orders with tips (delivered 30 and 50, cancelled 40) plus one fully refunded tipped order, asserted as before/after deltas on the shared test DB: dashboard overview (`gmvRs`, `tipsRs`, commission), gmv timeseries, kitchen leaderboard, payments summary/COD (`gmv`, `tips`, `collected` = cash incl. tip), reports (sales, orders-by-status, top-kitchens, summary, CSV header), orders stats + orders CSV (Tip / Total paid / Revenue columns), kitchen and user drawers (`gmv`, `totalSpent`, `avgOrderValue`). Revenue = `totalAmount - tipAmount` (`common/utils/revenue.ts`); the definitions are in the admin README.
+
+
+## Performance specs
+
+`test/performance.e2e-spec.ts` (ETag/304, Cache-Control rules, reference-data cache invalidation after admin writes, keyset
+pagination with inserts between pages, additive media fields, new indexes exist and EXPLAIN uses them) and the unit specs
+`test/media-url.unit-spec.ts`, `test/perf-helpers.unit-spec.ts` (TtlCache, weak ETag, cursors, pool-URL tuning). The suite sets
+`ADMIN_AGG_CACHE_MS=0` so admin stats are never stale; the reference-data cache stays ON in tests so a missed invalidation fails a spec.
+Budgets, scratch DB and the load script: `docs/PERFORMANCE.md`.

@@ -1,4 +1,5 @@
 import { Controller, Get, Query } from '@nestjs/common';
+import { PublicCache, CACHE_STATIC } from '../../../common/http/http-cache';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '../../../common/decorators/public.decorator';
 import { PublicConfigService } from './public-config.service';
@@ -10,6 +11,7 @@ import { FaqQueryDto } from '../support/dto/support.dto';
 /** Public, unauthenticated configuration: apps and the website render from this instead of hard-coding. */
 @ApiTags('Platform · Config')
 @Public()
+@PublicCache(CACHE_STATIC)
 @Controller('config')
 export class PublicConfigController {
   constructor(

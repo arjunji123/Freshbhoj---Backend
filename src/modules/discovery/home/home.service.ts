@@ -1,7 +1,8 @@
-import { activeKitchenWhere } from '../../../common/utils/demo';
+import { activeKitchenWhere, isDemoVisible } from '../../../common/utils/demo';
 import { Injectable } from '@nestjs/common';
 import { GoalTag, HomeBannerPlacement, MealSlot } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { refCache } from '../../../common/cache/ttl-cache';
 import { CatalogService } from '../catalog/catalog.service';
 import { OrdersService } from '../../customer/orders/orders.service';
 import { ReelsService } from '../reels/reels.service';
@@ -48,7 +49,12 @@ export class HomeService {
   }
 
   /** Active, in-window promo banners (city null = everywhere), in display order. */
-  async getBanners(placement?: HomeBannerPlacement, city?: string) {
+  getBanners(placement?: HomeBannerPlacement, city?: string) {
+    // 30 s: banners have start/end windows, so the cache must stay shorter than any realistic schedule edit.
+    return refCache.getOrSet(`banners:${placement ?? '*'}:${(city ?? '').toLowerCase()}`, 30_000, () => this.queryBanners(placement, city));
+  }
+
+  private async queryBanners(placement?: HomeBannerPlacement, city?: string) {
     const now = new Date();
     return this.prisma.homeBanner.findMany({
       where: {
@@ -69,7 +75,11 @@ export class HomeService {
   }
 
   /** Search suggestions shown before the user has typed anything. */
-  async getSearchSuggestions() {
+  getSearchSuggestions() {
+    return refCache.getOrSet(`home:suggest:${isDemoVisible()}`, 60_000, () => this.querySuggestions());
+  }
+
+  private async querySuggestions() {
     const [popularMeals, popularKitchens] = await Promise.all([
       this.prisma.meal.findMany({
         where: { isAvailable: true, kitchen: activeKitchenWhere() },

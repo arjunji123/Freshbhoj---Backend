@@ -1,9 +1,14 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import * as admin from 'firebase-admin';
-import * as Sentry from '@sentry/node';
+import type * as AdminNS from 'firebase-admin';
+import { lazyModule } from '../../../common/utils/lazy';
+import { lazyModule as lazySentry } from '../../../common/utils/lazy';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { sentryEnabled } from '../../../telemetry/sentry';
+
+// firebase-admin / sentry are loaded on first use (cold-start time), not at import.
+const admin = lazyModule(() => require('firebase-admin') as typeof AdminNS);
+const Sentry = lazySentry(() => require('@sentry/node') as typeof import('@sentry/node'));
 
 /**
  * What a push is about. Decides which customer notification preference can silence it:
@@ -61,7 +66,7 @@ class NoopTransport implements PushTransport {
 
 class FirebaseTransport implements PushTransport {
   readonly enabled = true;
-  constructor(private readonly app: admin.app.App) {}
+  constructor(private readonly app: AdminNS.app.App) {}
 
   async send(tokens: string[], payload: PushPayload): Promise<PushTransportResult> {
     const data: Record<string, string> = {};

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { getRuntimeOverride } from '../../../common/utils/runtime-config';
+import { refCache } from '../../../common/cache/ttl-cache';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { getSupportWhatsapp } from '../../customer/orders/orders.constants';
 import { buildDefaultFaqs } from '../config/config.constants';
@@ -29,15 +30,17 @@ export class SupportService {
     };
   }
 
-  async getFaqs(query: FaqQueryDto) {
-    const rows = await this.prisma.faqItem.findMany({
-      where: { isActive: true, ...(query.category && { category: query.category }) },
-      orderBy: [{ category: 'asc' }, { sortOrder: 'asc' }],
-      select: { id: true, category: true, question: true, answer: true },
+  getFaqs(query: FaqQueryDto) {
+    return refCache.getOrSet(`faq:${query.category ?? 'all'}`, 60_000, async () => {
+      const rows = await this.prisma.faqItem.findMany({
+        where: { isActive: true, ...(query.category && { category: query.category }) },
+        orderBy: [{ category: 'asc' }, { sortOrder: 'asc' }],
+        select: { id: true, category: true, question: true, answer: true },
+      });
+      if (rows.length) return rows;
+      // Empty table (fresh database): serve truthful built-in answers instead of an empty Help screen.
+      return buildDefaultFaqs().filter((f) => !query.category || f.category === query.category);
     });
-    if (rows.length) return rows;
-    // Empty table (fresh database): serve truthful built-in answers instead of an empty Help screen.
-    return buildDefaultFaqs().filter((f) => !query.category || f.category === query.category);
   }
 
   /** Preferences row is created lazily on first read. */

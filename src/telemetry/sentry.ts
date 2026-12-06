@@ -1,5 +1,9 @@
-import * as Sentry from '@sentry/node';
+import type * as SentryNS from '@sentry/node';
+import { lazyModule } from '../common/utils/lazy';
 import { scrubSentryEvent } from './scrub';
+
+/** Loaded on first use: only when SENTRY_DSN is set (saves ~70 ms of cold start otherwise). */
+const Sentry = lazyModule(() => require('@sentry/node') as typeof SentryNS);
 
 let enabled = false;
 

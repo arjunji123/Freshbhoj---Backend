@@ -5,6 +5,8 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { Paginated, paginate, toSkip } from '../../../common/dto/pagination.dto';
 import { boundingBox, formatDistance, haversineKm } from '../../../common/utils/kitchen';
+import { decodeCursor, keysetOrderBy, keysetWhere, KeysetKey, sliceKeyset, encodeCursor } from '../../../common/utils/keyset';
+import { BadRequestException } from '@nestjs/common';
 import { FitQueryDto, MealQueryDto, MealSortBy, TrendingNearbyQueryDto } from './dto/meals.dto';
 import { GoalTag } from '@prisma/client';
 import {
@@ -44,6 +46,29 @@ export class MealsService {
     const limit = query.limit ?? 20;
 
     const where = this.buildWhere(query);
+    const keys = this.cursorKeys(query.sortBy);
+
+    if (query.cursor) {
+      if (query.openOnly || !keys) {
+        throw new BadRequestException('cursor is not supported with openOnly or this sortBy; use page/limit');
+      }
+      const { values } = decodeCursor(query.cursor, keys);
+      const [rows, favouriteIds] = await Promise.all([
+        this.prisma.meal.findMany({
+          where: { AND: [where, keysetWhere(keys, values)] },
+          select: { ...MEAL_CARD_SELECT, orderCount: true, createdAt: true },
+          orderBy: keysetOrderBy(keys) as Prisma.MealOrderByWithRelationInput[],
+          take: limit + 1, // +1 row answers "is there a next page" without a COUNT
+        }),
+        this.getFavouriteIds(userId),
+      ]);
+      const sliced = sliceKeyset(rows, limit, keys);
+      const cards = await applyMealClosures(this.prisma, sliced.items.map((row) => toMealCard(row, favouriteIds)));
+      return {
+        items: cards,
+        meta: { page: 1, limit, total: null as any, totalPages: null as any, hasNextPage: sliced.hasNext, nextCursor: sliced.nextCursor },
+      } as Paginated<any>;
+    }
 
     // "Open only" depends on wall-clock time, which SQL can't filter on. A
     // post-pagination filter would return short pages and a wrong total (and
@@ -66,7 +91,7 @@ export class MealsService {
     const [rows, total, favouriteIds] = await Promise.all([
       this.prisma.meal.findMany({
         where,
-        select: MEAL_CARD_SELECT,
+        select: { ...MEAL_CARD_SELECT, orderCount: true, createdAt: true },
         orderBy: this.buildOrderBy(query.sortBy),
         skip: toSkip(page, limit),
         take: limit,
@@ -75,7 +100,11 @@ export class MealsService {
       this.getFavouriteIds(userId),
     ]);
 
-    return paginate(await applyMealClosures(this.prisma, rows.map((row) => toMealCard(row, favouriteIds))), page, limit, total);
+    const result = paginate(await applyMealClosures(this.prisma, rows.map((row) => toMealCard(row, favouriteIds))), page, limit, total);
+    // Additive: lets a client switch to keyset paging after the first page.
+    const last = rows[rows.length - 1];
+    (result.meta as any).nextCursor = keys && last && result.meta.hasNextPage ? encodeCursor(last as any, keys) : null;
+    return result;
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -359,6 +388,31 @@ export class MealsService {
 
     if (and.length) where.AND = and;
     return where;
+  }
+
+  /** Keyset keys matching `buildOrderBy` exactly, or null for sorts on nullable columns (those stay page-based). */
+  private cursorKeys(sortBy?: MealSortBy): KeysetKey[] | null {
+    const id: KeysetKey = { field: 'id', dir: 'asc', kind: 'string' };
+    switch (sortBy) {
+      case MealSortBy.RATING:
+        return [{ field: 'rating', dir: 'desc', kind: 'number' }, { field: 'ratingCount', dir: 'desc', kind: 'number' }, id];
+      case MealSortBy.PRICE_LOW:
+        return [{ field: 'price', dir: 'asc', kind: 'number' }, id];
+      case MealSortBy.PRICE_HIGH:
+        return [{ field: 'price', dir: 'desc', kind: 'number' }, id];
+      case MealSortBy.NEWEST:
+        return [{ field: 'createdAt', dir: 'desc', kind: 'date' }, id];
+      case MealSortBy.RECOMMENDED:
+      case undefined:
+        return [
+          { field: 'isBestseller', dir: 'desc', kind: 'boolean' },
+          { field: 'orderCount', dir: 'desc', kind: 'number' },
+          { field: 'rating', dir: 'desc', kind: 'number' },
+          id,
+        ];
+      default:
+        return null;
+    }
   }
 
   /** Appends a unique `id` tiebreak so skip/take pagination never repeats or drops rows when sort keys tie. */

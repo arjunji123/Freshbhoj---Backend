@@ -1,4 +1,5 @@
 import { upcomingClosures } from '../../../common/utils/closures';
+import { adminAgg } from '../../../common/cache/ttl-cache';
 import { resolveCommissionPercent } from '../../../common/utils/commission';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import {
@@ -138,7 +139,11 @@ export class AdminKitchensService {
 
   // ───────────────────────────── STATS ─────────────────────────────
 
-  async stats() {
+  stats() {
+    return adminAgg('kitchens:stats', () => this.computeStats());
+  }
+
+  private async computeStats() {
     const [byStatus, byAccount, rejected, verified, accepting, total, noMenu] = await Promise.all([
       this.prisma.kitchen.groupBy({ by: ['status'], _count: { _all: true } }),
       this.prisma.kitchenAccount.groupBy({ by: ['status'], _count: { _all: true } }),

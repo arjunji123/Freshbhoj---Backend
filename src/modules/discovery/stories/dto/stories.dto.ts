@@ -1,4 +1,5 @@
-import { IsOptional, IsString } from 'class-validator';
+import { IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class StoryFeedQueryDto {
@@ -9,4 +10,15 @@ export class StoryFeedQueryDto {
   @IsOptional()
   @IsString()
   city?: string;
+
+  @ApiPropertyOptional({
+    example: 30, minimum: 1, maximum: 60, default: 30,
+    description: 'Max kitchens (rail avatars) returned, newest stories first. Keeps the payload small on a city with hundreds of kitchens.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  limit?: number;
 }

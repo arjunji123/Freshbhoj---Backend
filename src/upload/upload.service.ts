@@ -1,10 +1,15 @@
 import { BadRequestException, Injectable, Logger, InternalServerErrorException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import * as admin from 'firebase-admin';
-import { v2 as cloudinary } from 'cloudinary';
+import type * as AdminNS from 'firebase-admin';
+import type { v2 as CloudinaryV2 } from 'cloudinary';
+import { lazyModule } from '../common/utils/lazy';
 import { v4 as uuidv4 } from 'uuid';
 import * as path from 'path';
 import { assertFileContentMatches } from './file-sniff';
+
+// Heavy SDKs load on first use (Vercel cold start), not at import.
+export const admin = lazyModule(() => require('firebase-admin') as typeof AdminNS);
+export const cloudinary = lazyModule(() => require('cloudinary').v2 as typeof CloudinaryV2);
 
 /** Upload purposes (KitchenUploadPurpose) holding KYC / licence documents. */
 const PRIVATE_PURPOSES = new Set(['DOCUMENT', 'FSSAI_ASSISTANCE_DOCUMENT']);

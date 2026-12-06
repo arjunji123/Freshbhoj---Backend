@@ -1,4 +1,5 @@
 import { Controller, Get, Query } from '@nestjs/common';
+import { PublicCache, CACHE_STATIC } from '../../../common/http/http-cache';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CatalogService } from './catalog.service';
 import { CuisinesService } from './cuisines.service';
@@ -14,6 +15,7 @@ import { CuisineDto } from './dto/cuisines.response.dto';
 import { ApiEnvelope, ApiEnvelopeArray } from '../../../common/decorators/api-envelope.decorator';
 
 @ApiTags('Discovery · Catalog')
+@PublicCache(CACHE_STATIC)
 @Controller('catalog')
 export class CatalogController {
   constructor(

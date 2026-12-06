@@ -1,4 +1,5 @@
 import { ConflictException, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { adminAgg } from '../../../common/cache/ttl-cache';
 import { OrderStatus, PaymentStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { OrdersService } from '../../customer/orders/orders.service';
@@ -109,7 +110,11 @@ export class AdminOrdersService {
     return rows.map(toOrderRow);
   }
 
-  async stats() {
+  stats() {
+    return adminAgg('orders:stats', () => this.computeStats());
+  }
+
+  private async computeStats() {
     const today = istTodayYmd();
     const todayRange = { gte: istDayStart(today), lt: istDayStart(addDaysYmd(today, 1)) };
     const [byStatus, placedToday, deliveredToday, cancelledToday] = await Promise.all([

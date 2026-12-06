@@ -1,4 +1,5 @@
 import { Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { PublicCache, CACHE_LISTING } from '../../../common/http/http-cache';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { User } from '@prisma/client';
 import { StoriesService } from './stories.service';
@@ -22,6 +23,7 @@ import {
 const DEFAULT_CITY = 'Jaipur';
 
 @ApiTags('Discovery · Stories')
+@PublicCache(CACHE_LISTING)
 @Controller('stories')
 export class StoriesController {
   constructor(private readonly storiesService: StoriesService) {}
@@ -38,7 +40,7 @@ export class StoriesController {
     const city = query.city ?? user?.city ?? DEFAULT_CITY;
     return {
       message: 'Stories fetched',
-      data: await this.storiesService.getCityFeed(city, user?.id),
+      data: await this.storiesService.getCityFeed(city, user?.id, query.limit),
     };
   }
 

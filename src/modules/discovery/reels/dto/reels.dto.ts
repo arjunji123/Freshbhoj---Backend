@@ -12,6 +12,14 @@ export enum ReelFeedType {
 }
 
 export class ReelFeedQueryDto extends PaginationQueryDto {
+  @ApiPropertyOptional({
+    description:
+      'Keyset cursor from a previous response (`meta.nextCursor`). Stable under inserts, O(page) at any depth, no COUNT (`meta.total` is null). `page` is ignored when a cursor is sent.',
+  })
+  @IsOptional()
+  @IsString()
+  cursor?: string;
+
   @ApiPropertyOptional({ enum: ReelFeedType, default: ReelFeedType.FOR_YOU })
   @IsOptional()
   @IsEnum(ReelFeedType)

@@ -13,6 +13,8 @@ process.env.DATABASE_URL = TEST_DB_URL;
 process.env.NODE_ENV = 'test';
 process.env.OTP_DEV_MODE = 'true';
 process.env.REDIS_ENABLED = 'false';
+// Admin aggregates are cached 15 s in production; tests create fixtures and read stats back immediately.
+process.env.ADMIN_AGG_CACHE_MS = process.env.ADMIN_AGG_CACHE_MS ?? '0';
 process.env.ADMIN_ACCESS_CODE = process.env.TEST_ADMIN_ACCESS_CODE ?? 'test-admin-access-code-0123456789abcdef';
 process.env.JWT_ACCESS_SECRET = 'test-access-secret-not-real';
 process.env.JWT_REFRESH_SECRET = 'test-refresh-secret-not-real';

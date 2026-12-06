@@ -39,6 +39,14 @@ const toArray = ({ value }: { value: unknown }): string[] | undefined => {
 };
 
 export class MealQueryDto extends PaginationQueryDto {
+  @ApiPropertyOptional({
+    description:
+      'Keyset cursor from a previous response (`meta.nextCursor`). Stable under inserts and O(page) at any depth; skips the COUNT, so `meta.total` is null. Supported with sortBy recommended (default), newest, price_low, price_high, rating; incompatible with openOnly. `page` is ignored when a cursor is sent.',
+  })
+  @IsOptional()
+  @IsString()
+  cursor?: string;
+
   @ApiPropertyOptional({ description: 'Free-text search over meal name/description' })
   @IsOptional()
   @IsString()

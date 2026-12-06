@@ -1,6 +1,6 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Twilio } from 'twilio';
+import type { Twilio } from 'twilio';
 
 @Injectable()
 export class SmsService {
@@ -17,7 +17,8 @@ export class SmsService {
         const authToken = this.configService.get<string>('twilio.authToken');
         
         if (accountSid && accountSid.startsWith('AC')) {
-          this.client = new Twilio(accountSid, authToken);
+          const { Twilio: TwilioCtor } = require('twilio') as typeof import('twilio'); // lazy: ~80 ms
+          this.client = new TwilioCtor(accountSid, authToken);
         } else {
           this.logger.warn('Twilio Account SID is missing or invalid. SMS sending will fail.');
         }

@@ -7,6 +7,7 @@ import { RateLimitService } from '../../../redis/rate-limit.service';
 import { Paginated, paginate, toSkip } from '../../../common/dto/pagination.dto';
 import { getIstCalendarDate } from '../../../common/utils/kitchen';
 import { ReelFeedQueryDto, ReelFeedType } from './dto/reels.dto';
+import { decodeCursor, encodeCursor, keysetOrderBy, keysetWhere, KeysetKey, sliceKeyset } from '../../../common/utils/keyset';
 import { TIER_FEATURES } from '../../kitchen/portal/premium/premium.service';
 
 /** Ad-slot policy for the FOR_YOU feed: one promoted reel per PROMO_GROUP items (4 organic + 1 promoted). */
@@ -54,6 +55,9 @@ const REEL_SELECT = Prisma.validator<Prisma.ReelSelect>()({
     },
   },
 });
+
+/** Sort-key columns needed to build the next cursor (selected in addition to REEL_SELECT, never returned). */
+const KEY_COLUMNS = { likeCount: true, viewCount: true, publishedAt: true } as const;
 
 type ReelRow = Prisma.ReelGetPayload<{ select: typeof REEL_SELECT }>;
 
@@ -131,6 +135,20 @@ export class ReelsService {
       where.publishedAt = { gte: sevenDaysAgo };
     }
 
+    // Keyset mode: `cursor` replaces `page`, skips the COUNT and stays stable while new reels are published.
+    const keys = this.cursorKeys(query.feed);
+    let cursorValues: any[] | null = null;
+    let servedPages = 0;
+    if (query.cursor) {
+      const decoded = decodeCursor(query.cursor, keys);
+      cursorValues = decoded.values;
+      servedPages = decoded.extra ?? 0;
+    }
+    const slot = query.cursor ? servedPages + 1 : page; // 1-based position in the feed, drives promoted rotation
+    const withCursor = (w: Prisma.ReelWhereInput): Prisma.ReelWhereInput =>
+      cursorValues ? { AND: [w, keysetWhere(keys, cursorValues) as Prisma.ReelWhereInput] } : w;
+    const keyOrder = keysetOrderBy(keys) as Prisma.ReelOrderByWithRelationInput[];
+
     // Promoted slots only on the plain "For you" discovery feed (not search / filters / a kitchen's own reels).
     const promote =
       (query.feed ?? ReelFeedType.FOR_YOU) === ReelFeedType.FOR_YOU &&
@@ -142,50 +160,82 @@ export class ReelsService {
       // Rotate through the pool page by page; indices are distinct within a page.
       const picked: ReelRow[] = [];
       for (let i = 0; i < promotedPerPage; i++) {
-        picked.push(promotedPool[(((page - 1) * promotedPerPage) + i) % promotedPool.length]);
+        picked.push(promotedPool[(((slot - 1) * promotedPerPage) + i) % promotedPool.length]);
       }
       const organicLimit = limit - promotedPerPage;
       const organicWhere: Prisma.ReelWhereInput = { ...where, id: { notIn: promotedPool.map((r) => r.id) } };
-      const [organic, organicTotal] = await Promise.all([
+      const [organicRows, organicTotal] = await Promise.all([
         this.prisma.reel.findMany({
-          where: organicWhere,
-          select: REEL_SELECT,
-          orderBy: this.buildOrderBy(query.feed),
-          skip: toSkip(page, organicLimit),
-          take: organicLimit,
+          where: withCursor(organicWhere),
+          select: { ...REEL_SELECT, ...KEY_COLUMNS },
+          orderBy: query.cursor ? keyOrder : this.buildOrderBy(query.feed),
+          ...(query.cursor ? {} : { skip: toSkip(page, organicLimit) }),
+          take: query.cursor ? organicLimit + 1 : organicLimit,
         }),
-        this.prisma.reel.count({ where: organicWhere }),
+        query.cursor ? Promise.resolve(null) : this.prisma.reel.count({ where: organicWhere }),
       ]);
+      const sliced = sliceKeyset(organicRows as any[], organicLimit, keys, slot);
+      const organic = (query.cursor ? sliced.items : organicRows) as ReelRow[];
       // Interleave: promoted lands at slot 2 of every group of 5 (never first, so the page opens organically).
       const merged: Array<{ row: ReelRow; sponsored: boolean }> = organic.map((row) => ({ row, sponsored: false }));
       picked.forEach((row, i) => {
         merged.splice(Math.min(1 + i * PROMO_GROUP, merged.length), 0, { row, sponsored: true });
       });
-      const engagement = await this.getEngagement(userId, merged.map((m) => m.row.id));
-      await this.trackImpressions(merged.map((m) => m.row.id));
-      return paginate(
-        merged.map((m) => this.toReel(m.row, engagement, m.sponsored)),
-        page,
-        organicLimit,
-        organicTotal,
-      );
+      const ids = merged.map((m) => m.row.id);
+      const [engagement] = await Promise.all([this.getEngagement(userId, ids), this.trackImpressions(ids)]);
+      const items = merged.map((m) => this.toReel(m.row, engagement, m.sponsored));
+      if (query.cursor) return this.cursorPage(items, organicLimit, sliced.hasNext, sliced.nextCursor);
+      const res = paginate(items, page, organicLimit, organicTotal as number);
+      const last = organicRows[organicRows.length - 1];
+      (res.meta as any).nextCursor = last && res.meta.hasNextPage ? encodeCursor(last as any, keys, slot) : null;
+      return res;
     }
 
     const [rows, total] = await Promise.all([
       this.prisma.reel.findMany({
-        where,
-        select: REEL_SELECT,
-        orderBy: this.buildOrderBy(query.feed),
-        skip: toSkip(page, limit),
-        take: limit,
+        where: withCursor(where),
+        select: { ...REEL_SELECT, ...KEY_COLUMNS },
+        orderBy: query.cursor ? keyOrder : this.buildOrderBy(query.feed),
+        ...(query.cursor ? {} : { skip: toSkip(page, limit) }),
+        take: query.cursor ? limit + 1 : limit,
       }),
-      this.prisma.reel.count({ where }),
+      query.cursor ? Promise.resolve(null) : this.prisma.reel.count({ where }),
     ]);
 
-    const engagement = await this.getEngagement(userId, rows.map((r) => r.id));
-    await this.trackImpressions(rows.map((r) => r.id));
+    const sliced = sliceKeyset(rows as any[], limit, keys, slot);
+    const pageRows = (query.cursor ? sliced.items : rows) as ReelRow[];
+    const ids = pageRows.map((r) => r.id);
+    const [engagement] = await Promise.all([this.getEngagement(userId, ids), this.trackImpressions(ids)]);
+    const items = pageRows.map((r) => this.toReel(r, engagement));
+    if (query.cursor) return this.cursorPage(items, limit, sliced.hasNext, sliced.nextCursor);
+    const res = paginate(items, page, limit, total as number);
+    const last = rows[rows.length - 1];
+    (res.meta as any).nextCursor = last && res.meta.hasNextPage ? encodeCursor(last as any, keys, slot) : null;
+    return res;
+  }
 
-    return paginate(rows.map((r) => this.toReel(r, engagement)), page, limit, total);
+  private cursorPage(items: any[], limit: number, hasNextPage: boolean, nextCursor: string | null): Paginated<any> {
+    return {
+      items,
+      meta: { page: 1, limit, total: null as any, totalPages: null as any, hasNextPage, nextCursor } as any,
+    };
+  }
+
+  /** Keyset keys that mirror `buildOrderBy` exactly (so page mode and cursor mode serve the same order). */
+  private cursorKeys(feed?: ReelFeedType): KeysetKey[] {
+    const id: KeysetKey = { field: 'id', dir: 'asc', kind: 'string' };
+    switch (feed) {
+      case ReelFeedType.TRENDING:
+        return [{ field: 'likeCount', dir: 'desc', kind: 'number' }, { field: 'viewCount', dir: 'desc', kind: 'number' }, id];
+      case ReelFeedType.FOLLOWING:
+        return [{ field: 'publishedAt', dir: 'desc', kind: 'date' }, id];
+      default:
+        return [
+          { field: 'publishedAt', dir: 'desc', kind: 'date' },
+          { field: 'likeCount', dir: 'desc', kind: 'number' },
+          id,
+        ];
+    }
   }
 
   /**

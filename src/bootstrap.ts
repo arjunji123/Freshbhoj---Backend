@@ -2,11 +2,14 @@ import { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import helmet from 'helmet';
 import * as compression from 'compression';
-import { setupSwagger } from './swagger';
 import { StrictValidationPipe } from './common/pipes/strict-validation.pipe';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { RejectNullBytesInterceptor } from './common/interceptors/reject-null-bytes.interceptor';
+import { perfMiddleware } from './common/perf/request-perf';
+import { HttpCacheInterceptor, weakEtag } from './common/http/http-cache';
+import { MediaUrlInterceptor } from './common/interceptors/media-url.interceptor';
+import { Reflector } from '@nestjs/core';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 
 /**
@@ -23,6 +26,7 @@ export function configureApp(app: INestApplication): { apiPrefix: string } {
     .map((o) => o.trim())
     .filter(Boolean);
 
+  app.use(perfMiddleware);
   app.use(
     helmet({
       contentSecurityPolicy: {
@@ -39,10 +43,18 @@ export function configureApp(app: INestApplication): { apiPrefix: string } {
   const compMethod = (compression as any).default || compression;
   app.use(compMethod());
 
+  // Weak ETags over the body minus the envelope timestamp, so unchanged data answers a bodiless 304.
+  // PERF_BASELINE=true switches the HTTP perf layer (ETag/Cache-Control/media enrichment) off for A/B measurements.
+  const perfLayer = process.env.PERF_BASELINE !== 'true';
+  if (perfLayer) (app.getHttpAdapter().getInstance() as any).set?.('etag', weakEtag);
+
   app.enableCors({
     origin: allowedOrigins.length ? allowedOrigins : true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     credentials: true,
+    // Let browsers/apps read the validators + debugging timings, and cache the preflight for a day.
+    exposedHeaders: ['ETag', 'Cache-Control', 'Server-Timing', 'X-Query-Count', 'Retry-After'],
+    maxAge: 86400,
   });
 
   app.setGlobalPrefix(apiPrefix);
@@ -56,10 +68,16 @@ export function configureApp(app: INestApplication): { apiPrefix: string } {
     }),
   );
   app.useGlobalFilters(new HttpExceptionFilter());
-  app.useGlobalInterceptors(new RejectNullBytesInterceptor(), new LoggingInterceptor(), new TransformInterceptor());
+  app.useGlobalInterceptors(
+    new RejectNullBytesInterceptor(),
+    new LoggingInterceptor(),
+    ...(perfLayer ? [new HttpCacheInterceptor(app.get(Reflector)), new MediaUrlInterceptor()] : []),
+    new TransformInterceptor(),
+  );
 
   // No-op when NODE_ENV=production.
-  setupSwagger(app, apiPrefix);
+  // Lazy: @nestjs/swagger costs ~190 ms to load, and production never serves the docs.
+  if (process.env.NODE_ENV !== 'production' || process.env.ENABLE_SWAGGER === 'true') (require('./swagger') as typeof import('./swagger')).setupSwagger(app, apiPrefix);
 
   return { apiPrefix };
 }

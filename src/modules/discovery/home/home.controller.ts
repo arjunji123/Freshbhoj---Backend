@@ -1,4 +1,5 @@
 import { Controller, Get, Query } from '@nestjs/common';
+import { PublicCache, CACHE_LISTING } from '../../../common/http/http-cache';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { User } from '@prisma/client';
 import { HomeService } from './home.service';
@@ -26,6 +27,7 @@ export class HomeController {
   }
 
   @Public()
+  @PublicCache(CACHE_LISTING)
   @Get('banners')
   @ApiOperation({
     summary: 'Promo banners for the Home screen',
@@ -37,6 +39,7 @@ export class HomeController {
   }
 
   @Public()
+  @PublicCache(CACHE_LISTING)
   @Get('search-suggestions')
   @ApiOperation({ summary: 'Trending searches shown on the empty Search screen' })
   @ApiEnvelope(SearchSuggestionsDto)

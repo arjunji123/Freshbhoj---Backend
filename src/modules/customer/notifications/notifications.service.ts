@@ -57,15 +57,16 @@ export class CustomerNotificationsService {
     }
     const wants = (c: CustomerNotificationCategory) => !category || category === c;
 
-    const [orderEvents, messages, wallet, subscriptions, replies, broadcasts, counts, state] = await Promise.all([
+    // One read-state fetch shared by the page and the counts (it used to be fetched twice).
+    const state = await this.readState(userId);
+    const [orderEvents, messages, wallet, subscriptions, replies, broadcasts, counts] = await Promise.all([
       wants('ORDER') ? this.orderEvents(userId, window) : [],
       wants('ORDER') ? this.kitchenMessages(userId, window) : [],
       wants('WALLET') ? this.walletCredits(userId, window) : [],
       wants('SUBSCRIPTION') ? this.subscriptionEvents(userId, window) : [],
       wants('ORDER') ? this.reviewReplies(userId, window) : [],
       wants('BROADCAST') ? this.broadcastEntries(userId, window) : [],
-      this.countsFor(userId, category),
-      this.readState(userId),
+      this.countsFor(userId, category, { state }),
     ]);
 
     const merged = [...orderEvents, ...messages, ...wallet, ...subscriptions, ...replies, ...broadcasts].sort(
@@ -81,7 +82,7 @@ export class CustomerNotificationsService {
   }
 
   async unreadCount(userId: string, category?: CustomerNotificationCategory) {
-    const { unread } = await this.countsFor(userId, category);
+    const { unread } = await this.countsFor(userId, category, { totals: false });
     return { unreadCount: unread };
   }
 
@@ -125,9 +126,11 @@ export class CustomerNotificationsService {
   }
 
   private async unreadSummary(userId: string, category?: CustomerNotificationCategory) {
+    const state = await this.readState(userId);
+    const opts = { state, totals: false };
     const [overall, perCategory] = await Promise.all([
-      this.countsFor(userId),
-      Promise.all(NOTIFICATION_CATEGORIES.map(async (c) => [c, (await this.countsFor(userId, c)).unread] as const)),
+      this.countsFor(userId, undefined, opts),
+      Promise.all(NOTIFICATION_CATEGORIES.map(async (c) => [c, (await this.countsFor(userId, c, opts)).unread] as const)),
     ]);
     return {
       unreadCount: overall.unread,
@@ -360,8 +363,13 @@ export class CustomerNotificationsService {
 
   // ── Counts / read state ────────────────────────────────────────────────────
 
-  private async countsFor(userId: string, category?: CustomerNotificationCategory) {
-    const state = await this.readState(userId);
+  private async countsFor(
+    userId: string,
+    category?: CustomerNotificationCategory,
+    opts: { state?: ReadState; totals?: boolean } = {},
+  ) {
+    const state = opts.state ?? (await this.readState(userId));
+    const wantTotals = opts.totals !== false;
     const wants = (c: CustomerNotificationCategory) => !category || category === c;
     const after = (c: CustomerNotificationCategory) => (state.threshold[c] ? { gt: state.threshold[c]! } : undefined);
     const idsOf = (prefix: string) =>
@@ -373,13 +381,14 @@ export class CustomerNotificationsService {
     const walletWhere = { wallet: { userId }, type: 'CREDIT' as const };
     const subWhere = { userId, status: { not: SubscriptionStatus.PENDING } };
 
-    const totals = await Promise.all([
-      wants('ORDER') ? this.prisma.orderStatusEvent.count({ where: orderEventWhere }) : 0,
-      wants('ORDER') ? this.prisma.orderMessage.count({ where: messageWhere }) : 0,
-      wants('ORDER') ? this.prisma.review.count({ where: replyWhere }) : 0,
-      wants('WALLET') ? this.prisma.customerWalletTransaction.count({ where: walletWhere }) : 0,
-      wants('SUBSCRIPTION') ? this.prisma.subscription.count({ where: subWhere }) : 0,
-      wants('BROADCAST') ? this.prisma.customerNotification.count({ where: { userId } }) : 0,
+    // Totals are only needed for the paginated list's meta; the unread-count badge skips these 6 queries.
+    const totalsPromise = Promise.all([
+      wantTotals && wants('ORDER') ? this.prisma.orderStatusEvent.count({ where: orderEventWhere }) : 0,
+      wantTotals && wants('ORDER') ? this.prisma.orderMessage.count({ where: messageWhere }) : 0,
+      wantTotals && wants('ORDER') ? this.prisma.review.count({ where: replyWhere }) : 0,
+      wantTotals && wants('WALLET') ? this.prisma.customerWalletTransaction.count({ where: walletWhere }) : 0,
+      wantTotals && wants('SUBSCRIPTION') ? this.prisma.subscription.count({ where: subWhere }) : 0,
+      wantTotals && wants('BROADCAST') ? this.prisma.customerNotification.count({ where: { userId } }) : 0,
     ]);
 
     // Per-item reads of subscription entries: `subscription:<id>:<state>`
@@ -397,7 +406,7 @@ export class CustomerNotificationsService {
           ]
         : [{ status: { not: SubscriptionStatus.PENDING } }];
 
-    const unread = await Promise.all([
+    const [totals, unread] = await Promise.all([totalsPromise, Promise.all([
       wants('ORDER')
         ? this.prisma.orderStatusEvent.count({
             where: { ...orderEventWhere, createdAt: after('ORDER'), id: { notIn: idsOf('order-event:') } },
@@ -431,7 +440,7 @@ export class CustomerNotificationsService {
             where: { userId, createdAt: after('BROADCAST'), id: { notIn: idsOf('broadcast:') } },
           })
         : 0,
-    ]);
+    ])]);
 
     return {
       total: totals.reduce((a, b) => a + b, 0),

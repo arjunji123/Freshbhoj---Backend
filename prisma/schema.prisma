@@ -112,6 +112,8 @@ model User {
   subscriptions          Subscription[]
   wallet                 CustomerWallet?
 
+  @@index([createdAt(sort: Desc)])
+  @@index([lastLoginAt])
   @@map("users")
 }
 
@@ -130,6 +132,7 @@ model CoinTransaction {
   createdAt DateTime              @default(now())
 
   @@index([userId])
+  @@index([userId, createdAt(sort: Desc)])
   @@map("coin_transactions")
 }
 
@@ -448,6 +451,7 @@ model Kitchen {
   @@index([status, city])
   @@index([isVerified])
   @@index([isDemo])
+  @@index([status, isDemo])
   @@map("kitchens")
 }
 
@@ -618,6 +622,7 @@ model Meal {
   @@index([isAvailable, kitchenId])
   @@index([categoryId])
   @@index([cuisineId])
+  @@index([isAvailable, isBestseller(sort: Desc), orderCount(sort: Desc), rating(sort: Desc), id])
   @@map("meals")
 }
 
@@ -857,6 +862,10 @@ model Order {
   @@index([sourceReelId])
   @@index([sourceStoryId])
   @@index([userId, couponCode])
+  @@index([createdAt(sort: Desc)])
+  @@index([status, deliveredAt])
+  @@index([placedAt])
+  @@index([cancelledAt])
   @@map("orders")
 }
 
@@ -877,6 +886,7 @@ model OrderItem {
   specialInstructions String?
 
   @@index([orderId])
+  @@index([mealId])
   @@map("order_items")
 }
 
@@ -960,6 +970,7 @@ model Review {
   @@unique([orderId, userId])
   @@index([kitchenId, createdAt])
   @@index([mealId, createdAt])
+  @@index([userId, createdAt])
   @@map("reviews")
 }
 
@@ -1022,6 +1033,7 @@ model Reel {
 
   @@index([status, publishedAt])
   @@index([kitchenId])
+  @@index([status, isPaused, publishedAt(sort: Desc), id(sort: Desc)])
   @@map("reels")
 }
 
@@ -1168,6 +1180,8 @@ model WalletTransaction {
   createdAt   DateTime                @default(now())
 
   @@index([walletId, createdAt])
+  @@index([createdAt(sort: Desc)])
+  @@index([type, reason, createdAt])
   @@map("wallet_transactions")
 }
 
@@ -1654,6 +1668,8 @@ model Payout {
   /// Exactly one batch per kitchen account per window (NULL windowStart rows - manual payouts - never collide).
   @@unique([accountId, windowStart])
   @@index([accountId, status])
+  @@index([status, paidAt])
+  @@index([requestedAt(sort: Desc)])
   @@map("payouts")
 }
 
@@ -1897,6 +1913,8 @@ model CustomerWalletTransaction {
   createdAt   DateTime                        @default(now())
 
   @@index([walletId, createdAt])
+  @@index([createdAt(sort: Desc)])
+  @@index([type, reason, createdAt])
   @@map("customer_wallet_transactions")
 }
 

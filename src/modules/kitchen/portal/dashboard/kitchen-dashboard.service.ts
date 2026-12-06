@@ -23,18 +23,15 @@ export class KitchenDashboardService {
       this.getIstDayBounds(daysAgo),
     );
 
-    const [
-      todayOrders,
-      activeOrderCount,
-      allTimeAgg,
-      activeMealCount,
-      pendingDocument,
-      ...weeklyRevenueAggs
-    ] = await Promise.all([
-      this.prisma.order.findMany({
-        // Unpaid / cancelled orders never became business — keep them out of today's numbers.
+    const weekStart = weeklyRevenueDays[0].start;
+    const weekEnd = weeklyRevenueDays[weeklyRevenueDays.length - 1].end;
+
+    const [todayAgg, activeOrderCount, allTimeAgg, activeMealCount, pendingDocument, weeklyRows] = await Promise.all([
+      // Unpaid / cancelled orders never became business: keep them out of today's numbers.
+      this.prisma.order.aggregate({
         where: { kitchenId: kitchen.id, createdAt: { gte: startOfDay }, status: { notIn: [OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELLED] } },
-        select: { totalAmount: true },
+        _count: { _all: true },
+        _sum: { totalAmount: true },
       }),
       this.prisma.order.count({
         where: { kitchenId: kitchen.id, status: { in: ACTIVE_STATUSES } },
@@ -49,13 +46,16 @@ export class KitchenDashboardService {
         where: { accountId, status: 'REJECTED' },
         select: { type: true, remarks: true },
       }),
-      ...weeklyRevenueDays.map(({ start, end }) =>
-        this.prisma.order.aggregate({
-          where: { kitchenId: kitchen.id, status: OrderStatus.DELIVERED, createdAt: { gte: start, lt: end } },
-          _sum: { totalAmount: true },
-        }),
-      ),
+      // One grouped query for the 7-day chart instead of seven aggregates.
+      this.prisma.$queryRaw<{ d: string; revenue: number }[]>`
+        SELECT to_char((("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS d,
+               COALESCE(SUM("totalAmount"), 0)::int AS revenue
+        FROM "orders"
+        WHERE "kitchenId" = ${kitchen.id} AND "status" = 'DELIVERED'::"OrderStatus"
+          AND "createdAt" >= ${weekStart} AND "createdAt" < ${weekEnd}
+        GROUP BY 1`,
     ]);
+    const weeklyByDay = new Map(weeklyRows.map((r) => [r.d, Number(r.revenue)]));
 
     const actionNeeded = pendingDocument
       ? `Your ${pendingDocument.type} document was rejected${pendingDocument.remarks ? `: ${pendingDocument.remarks}` : ''}. Please re-upload it.`
@@ -65,9 +65,9 @@ export class KitchenDashboardService {
       accountStatus: account.status,
       isAcceptingOrders: kitchen.isAcceptingOrders,
       today: {
-        orderCount: todayOrders.length,
+        orderCount: todayAgg._count._all,
         activeOrderCount,
-        revenue: todayOrders.reduce((sum, o) => sum + o.totalAmount, 0),
+        revenue: todayAgg._sum.totalAmount ?? 0,
       },
       allTime: {
         orderCount: allTimeAgg._count._all,
@@ -77,10 +77,10 @@ export class KitchenDashboardService {
         followerCount: kitchen.followerCount,
         activeMealCount,
       },
-      weeklyRevenue: weeklyRevenueDays.map(({ start }, i) => ({
-        date: this.toIstDateString(start),
-        revenue: weeklyRevenueAggs[i]._sum.totalAmount ?? 0,
-      })),
+      weeklyRevenue: weeklyRevenueDays.map(({ start }) => {
+        const date = this.toIstDateString(start);
+        return { date, revenue: weeklyByDay.get(date) ?? 0 };
+      }),
       actionNeeded,
     };
   }

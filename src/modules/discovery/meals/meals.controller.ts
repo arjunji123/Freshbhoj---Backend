@@ -1,4 +1,5 @@
 import { Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { PublicCache, CACHE_LISTING } from '../../../common/http/http-cache';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { User } from '@prisma/client';
 import { MealsService } from './meals.service';
@@ -21,6 +22,7 @@ import {
 } from '../../../common/decorators/api-envelope.decorator';
 
 @ApiTags('Discovery · Meals')
+@PublicCache(CACHE_LISTING)
 @Controller('meals')
 export class MealsController {
   constructor(private readonly mealsService: MealsService) {}

@@ -91,6 +91,7 @@ export class PayoutBatchService {
       -- timestamps are stored as UTC wall-clock (timestamp without tz): compare in UTC whatever the session timezone is
       WHERE o."status" = 'DELIVERED'
         AND k."isDemo" = false
+        AND k."accountId" IS NOT NULL
         AND (o."paymentStatus" IN ('PAID', 'REFUNDED') OR (o."paymentMethod" = 'COD' AND o."paymentStatus" = 'PENDING'))
         AND COALESCE(o."deliveredAt", o."updatedAt") >= (${win.start.toISOString()}::timestamptz AT TIME ZONE 'UTC')
         AND COALESCE(o."deliveredAt", o."updatedAt") < (${win.end.toISOString()}::timestamptz AT TIME ZONE 'UTC')

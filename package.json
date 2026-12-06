@@ -18,6 +18,8 @@
     "db:studio": "prisma studio",
     "db:seed": "ts-node -r tsconfig-paths/register prisma/seed.ts",
     "seed:demo": "ts-node -r tsconfig-paths/register prisma/seed-demo.ts",
+    "perf:seed": "ts-node -r tsconfig-paths/register scripts/perf-seed.ts",
+    "perf:api": "node scripts/perf-api.mjs",
     "seed:demo:clear": "ts-node -r tsconfig-paths/register prisma/seed-demo-clear.ts",
     "wipe:all": "ts-node -r tsconfig-paths/register scripts/wipe-all-data.ts",
     "backfill:referral-codes": "ts-node -r tsconfig-paths/register scripts/backfill-referral-codes.ts",

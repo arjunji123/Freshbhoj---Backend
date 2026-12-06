@@ -1,4 +1,5 @@
 import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
+import { PublicCache, CACHE_LISTING } from '../../../common/http/http-cache';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { User } from '@prisma/client';
 import { ReviewsService } from './reviews.service';
@@ -12,6 +13,7 @@ import {
 } from '../../../common/decorators/api-envelope.decorator';
 
 @ApiTags('Discovery · Reviews')
+@PublicCache(CACHE_LISTING)
 @Controller()
 export class ReviewsController {
   constructor(private readonly reviewsService: ReviewsService) {}

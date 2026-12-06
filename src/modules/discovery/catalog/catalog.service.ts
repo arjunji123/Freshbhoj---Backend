@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { refCache } from '../../../common/cache/ttl-cache';
 import { GOAL_TAGS } from './catalog.constants';
 import { AreaSearchQueryDto, ServiceabilityQueryDto } from './dto/catalog.dto';
 
@@ -9,11 +10,13 @@ export class CatalogService {
 
   /** Meal categories for the Home grid (Breakfast / Lunch / Dinner / Snacks). */
   async getCategories() {
-    return this.prisma.mealCategory.findMany({
-      where: { isActive: true },
-      orderBy: { sortOrder: 'asc' },
-      select: { id: true, slug: true, name: true, iconUrl: true, slot: true },
-    });
+    return refCache.getOrSet('catalog:categories', 60_000, () =>
+      this.prisma.mealCategory.findMany({
+        where: { isActive: true },
+        orderBy: { sortOrder: 'asc' },
+        select: { id: true, slug: true, name: true, iconUrl: true, slot: true },
+      }),
+    );
   }
 
   getGoalTags() {
@@ -22,6 +25,12 @@ export class CatalogService {
 
   /** Localities we deliver to — powers the "select your area" onboarding step. */
   async getServiceableAreas(query: AreaSearchQueryDto) {
+    // Small, rarely edited table: the common no-filter call is cached; searches (q/city) go straight to the DB.
+    if (!query.city && !query.q) return refCache.getOrSet('catalog:areas', 60_000, () => this.queryAreas(query));
+    return this.queryAreas(query);
+  }
+
+  private async queryAreas(query: AreaSearchQueryDto) {
     const areas = await this.prisma.serviceableArea.findMany({
       where: {
         isActive: true,

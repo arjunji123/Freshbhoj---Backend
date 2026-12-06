@@ -1,5 +1,6 @@
 import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { refCache } from '../../../common/cache/ttl-cache';
 import { LEGAL_DOCUMENTS, LegalDocKey, LegalDocument, LegalSection } from './legal.constants';
 
 export const LEGAL_KEYS = Object.keys(LEGAL_DOCUMENTS) as LegalDocKey[];
@@ -76,15 +77,19 @@ export class LegalService {
   }
 
   /** Every document: admin-edited text where present, else the built-in static copy. */
-  async listPublic() {
-    const rows = new Map((await this.stored()).map((r) => [r.key, r]));
-    return LEGAL_KEYS.map((k) => this.toPublic(LEGAL_DOCUMENTS[k], rows.get(k)));
+  listPublic() {
+    return refCache.getOrSet('legal:all', 60_000, async () => {
+      const rows = new Map((await this.stored()).map((r) => [r.key, r]));
+      return LEGAL_KEYS.map((k) => this.toPublic(LEGAL_DOCUMENTS[k], rows.get(k)));
+    });
   }
 
   async getPublic(key: string) {
     if (!this.isKey(key)) throw new NotFoundException('That document does not exist');
-    const [row] = await this.stored(key);
-    return this.toPublic(LEGAL_DOCUMENTS[key], row);
+    return refCache.getOrSet(`legal:${key}`, 60_000, async () => {
+      const [row] = await this.stored(key);
+      return this.toPublic(LEGAL_DOCUMENTS[key], row);
+    });
   }
 
   // ─── admin ───
@@ -130,6 +135,7 @@ export class LegalService {
       });
       if (old.length) await tx.legalContentRevision.deleteMany({ where: { id: { in: old.map((o) => o.id) } } });
     });
+    refCache.invalidate('legal:'); // after commit: the public text reflects the edit immediately on this instance
     return this.adminGet(key);
   }
 
