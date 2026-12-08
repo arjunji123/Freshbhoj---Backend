@@ -309,7 +309,7 @@ export class BhojuService {
       payOn
         ? 'Payments: online payments are available along with cash on delivery.'
         : 'Payments: right now ONLY cash on delivery (COD) works. Online payment (UPI, card) and wallet top-ups are NOT available yet. Never say they work.',
-      `Support: ${support.email}${support.phone ? `, ${support.phone}` : ''}. Hours: ${support.hours}.`,
+      `Support: to reach the team, use the Contact Us page (freshbhoj.com/contact-us). Never give out an email address, phone number or personal name. Hours: ${support.hours}.`,
     ];
   }
 
@@ -436,7 +436,7 @@ export class BhojuService {
     if (/order|track|status|refund|cancel|support|help|complain/.test(m)) {
       return this.fmt('I cannot see your orders, but here is where to look:', [
         'My Orders: status and tracking',
-        `Email: ${support.email}`,
+        'Contact us: freshbhoj.com/contact-us',
         `Hours: ${support.hours}`,
       ]);
     }
